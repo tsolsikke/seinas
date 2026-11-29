@@ -3,7 +3,7 @@
 # zeyes-min を、GitHubのreleaseに置くためのアセットを作る。どれも musl向けの静的PIE。同梱の壁紙の画像も置く。
 #
 # 使い方:
-#     tools/release-standalone.sh <タグ>   例: tools/release-standalone.sh v0.4.0
+#     tools/release-standalone.sh <タグ>   例: tools/release-standalone.sh v0.4.1
 #
 # できるもの(target/release-assets/<タグ>/ の下):
 #     seinas-standalone                            コンポジタの実行ファイル(tools/build-musl.sh の出力と同じもの。
