@@ -81,7 +81,7 @@ Seinas の構成(seinas・seinas-standalone・seinas-taskbar・zeyes-min)が Zei
 | faccessat2(AT_FDCWD、xkb の置き場、R_OK\|X_OK、AT_EACCESS) | S N | 無い | 439 番が無い | xkbcommon が、xkb のファイルの置き場を確かめる | 新しい課題の候補 |
 | 一時ファイル:open(`$XDG_RUNTIME_DIR` のディレクトリ、O_RDWR\|O_TMPFILE\|O_CLOEXEC)、write、fcntl(F_DUPFD_CLOEXEC)、close(IME の keyboard の grab と、バージョン 7 より古い wl_keyboard へ、封をしない keymap を渡すとき) | S N | 無い | `sys_open`(O_RDWR は EROFS。2026-10-12 に、HEAD が 809e5de の zeikos のソースで確かめた) | Smithay 0.7.0 は、IME の grab へは、いつもこの形で渡す。tempfile は、O_TMPFILE が使えなければ、名前を付けて作って unlink する形に切り替える(そのときは O_CREAT\|O_EXCL と unlink が要る) | 新しい課題の候補 |
 | クライアントから受け取った keymap の fd の mmap(PROT_READ、MAP_PRIVATE。IME の virtual-keyboard) | S N | 一部 | `mmap_from_ring3` と `shm_of`(memfd のほかは EBADF。MAP_PRIVATE と MAP_SHARED を分けない。2026-10-12 に、HEAD が 809e5de のソースで確かめた) | IME が memfd で渡せば通る(読むだけなので、分けなくても困らない)。Smithay が grab で渡した一時ファイルを、IME がそのまま戻すと EBADF | ファイルの mmap(新しい課題の候補) |
-| 4 MiB を越えるファイルを読む(ext2 の 2 段目の間接ブロック) | S N T | 無い | `common/src/ext2.rs` 364 行、`uses_unsupported_indirection` 487 行 | 同梱のフォントは 3 本とも越える(4,667,380・4,669,688・5,250,304 バイト)。フォントが無くても、コンポジタとタスクバーは文字を出さずに動く | 4 MiB を越えるファイル |
+| 4 MiB を越えるファイルを読む(ext2 の 2 段目の間接ブロック) | S N T | 有る | `common/src/ext2.rs` の `Ext2::file_block`(二重間接は 2026-10-19 から読む。三重間接が要るのは、4 KiB のブロックで約 4 GiB を越えるファイルから)。実行ファイルは 16 MiB まで(`kernel/src/syscall.rs` の `MAX_EXECUTABLE_SIZE`)。ZeikOS の CC の調べを、2026-11-30 に zeikos の 7eb04c3c のソースで確かめた | 同梱のフォント(4,667,380・4,669,688・5,250,304 バイト)も読める大きさ。フォントは今は置かない(置くかは別に決める) | — |
 | getdents64 と open(O_DIRECTORY)(フォントの置き場を調べるとき。設定でフォントを指定したときだけ) | S N T | 有る | `sys_getdents64` 5002 行 | — | — |
 | 書けるファイルシステム(ロックファイル、ソケットの置き場) | S N | 一部 | ext2 の書き込み、`/tmp` は `kernel/build.rs` 1447 行で作る | 書けるのは O_WRONLY の形だけ。ソケットの「パス」はファイルにならない | flock とパスへの bind |
 
@@ -206,7 +206,6 @@ ZeikOS の側に、epoll・eventfd・timerfd、待たない形のソケット、
 | AF_UNIX ソケットのフラグ・accept4・SCM_RIGHTS | SCM_RIGHTS の制限(1 通に 1 つ、memfd だけ、向きごとに 1 つ)。SOCK_CLOEXEC・SOCK_NONBLOCK、accept4 と EAGAIN、FIONBIO、MSG_DONTWAIT・MSG_NOSIGNAL・MSG_CMSG_CLOEXEC は、2026-10-21 の時点で入った |
 | futex の WAKE | futex の WAKE(いまは 0 を返すだけ。スレッドを使うまでは足りる) |
 | flock とパスへの bind | 2026-10-21 の時点で入った(flock、ロックファイルの O_RDWR\|O_CREAT\|O_TRUNC。bind は inode を作らない形で、wayland-server の形が通る。zeikos の ADR-0087) |
-| 4 MiB を越えるファイル | 4 MiB を越えるファイル(フォント 3 本) |
 | getrandom のフラグ 0 | getrandom のフラグ 0(読んだ限りでは、もう動く形。確かめて閉じられるかを ZeikOS の側で見てもらう) |
 | スレッド | clone(スレッド)、futex の WAIT、prctl(PR_SET_NAME)、gettid、set_tid_address の終わるときの消去 |
 

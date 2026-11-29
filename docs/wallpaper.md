@@ -108,7 +108,7 @@ mode = fill
 
 ### ZeikOS の上で
 
-- 2 枚とも 4 MiB より小さい(1,729,376 と 474,583 バイト)ので、今の ZeikOS の ext2 でも読めます。`/usr/share/seinas/wallpapers/` に置けば、環境変数なしで見つかります(`docs/standalone.md` の「ZeikOS の上で起動する」)。
+- 2 枚(1,729,376 と 474,583 バイト)とも、ZeikOS の ext2 で読めます(ZeikOS は、二重間接ブロックまで読むので、4 MiB を越えるファイルも読む。`docs/zeikos-requirements.md`)。`/usr/share/seinas/wallpapers/` に置けば、環境変数なしで見つかります(`docs/standalone.md` の「ZeikOS の上で起動する」)。
 - 壁紙は出力の大きさの共有メモリー(1280x800 で 4,096,000 バイト)を使います。今の ZeikOS の memfd(1 つ 16 MiB まで。zeikos の 5d3b9f39 の `kernel/src/shm.rs`)に収まります。
 - 縮めた画像(たとえば、ZeikOS の画面にそのまま合う 1280x800)は、今は作りません(読み込みのメモリーと縮める処理が減るので、要るときに決める)。
 
@@ -148,7 +148,7 @@ mode = fill
 
 zeyes-min と同じもの(`docs/zeikos-requirements.md`)に加えて、次のものが要ります。
 
-- 設定と画像のファイルを読むこと(open・fstat・read)。画像が 4 MiB を越えると、ext2 の 2 段目の間接ブロックが要ります。
+- 設定と画像のファイルを読むこと(open・fstat・read)。画像が 4 MiB を越えると、ext2 の 2 段目の間接ブロックが要ります(ZeikOS は 2026-10-19 から読む)。
 - 出力の大きさの共有メモリー(800x600 で 1,920,000 バイト、1280x800 で 4,096,000 バイト。ZeikOS の memfd は、1 つ 16 MiB まで)。
 - 環境変数 `WAYLAND_DISPLAY`(シェルの部品のソケット)と `XDG_RUNTIME_DIR`、設定の置き場の `XDG_CONFIG_HOME` か `HOME`。
 

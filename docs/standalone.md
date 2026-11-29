@@ -66,6 +66,15 @@ WAYLAND_DISPLAY=/tmp/seinas.sock cargo run --locked -p zeyes-min
 
 ZeikOS の上では、release の `seinas-standalone`(コンポジタ)・`seinas-taskbar`(タスクバー)・`seinas-wallpaper`(壁紙)・`zeyes-min`(目玉のウィンドウ)を、変更を入れずに、そのまま動かします(`docs/release.md` の「seinas-standalone の release」。タスクバーは v0.3.0 から、壁紙と zeyes-min と同梱の壁紙は v0.4.0 から)。
 
+### v0.4.0 からの変更(v0.4.1)
+
+- 直したもの(どれも、クライアントの要求 1 つでコンポジタが止まるか落ちたもの。入力が要らないので、ZeikOS の上でも届いた):
+  - 自分自身や子のポップアップを親にした `xdg_surface.get_popup` で、親を辿る処理が終わらず、コンポジタが止まった。xdg_wm_base の invalid_popup_parent のエラーで断ります(Smithay の局所パッチ。`docs/smithay-patches.md`)。
+  - とても大きな `xdg_surface.set_window_geometry` で、タイトルバーの絵の大きさの計算が溢れて落ちるか、数百 MB の絵を作った。幾何を面の外接矩形に収め、幅と高さを 16384 までに抑えます。幅か高さが 0 以下の幾何は、xdg_surface の invalid_size のエラーで断ります(`docs/window-placement.md` の「タイトルバーと、ウィンドウの外枠」)。
+  - app_id を絶対パスにして `<パス>.desktop` を FIFO にすると、コンポジタが open で止まった。app_id は、パスの 1 つの部分としてだけ使い(`/` か `..` を含むものは使わない)、`.desktop` とアイコンは、待たない形(O_NONBLOCK)で開いてから普通のファイルかを確かめて読みます。タスクバーの `.desktop` の一覧も同じです(`docs/ui-spec.md` の「アプリのアイコン」)。
+- タスクバー:トーチを押すと、`.desktop` の一覧のメニューを出し、選んだアプリを起こします(`docs/taskbar.md` の「トーチのメニュー」)。ZeikOS の上では、まだ入力が無いので、メニューは出ません。
+- 上の直しで、ZeikOS の上で新しく使うシステムコールはありません。`.desktop` とアイコンの `open` に O_NONBLOCK が付きます(読みの形。zeikos の 7eb04c3c の `sys_open` は、読みの形では O_CREAT・O_TRUNC・O_APPEND のほかのフラグを見ないので、そのまま開ける。ソースを読んで確かめた。strace は取り直していない)。
+
 ### v0.3.0 からの変更(v0.4.0)
 
 - 見た目:ウィンドウに枠・角の丸み・影が付き、タイトルバーは高さ 36、ボタンは幅 44 になり、タイトルの左にアプリのアイコンを出します。Alt+Tab の一覧の強調と、最大化の予告は、オレンジの枠と控えめな地です(`docs/ui-spec.md`)。
@@ -76,31 +85,31 @@ ZeikOS の上では、release の `seinas-standalone`(コンポジタ)・`seinas
 - 起動の順序:壁紙と zeyes-min も、タスクバーと同じく、コンポジタより先に起こされたら、ソケットができるまで 100 ms ごとに 30 秒まで試し直してつなぎます(`crates/seinas-connect`)。
 - 直したもの:修飾キーと右のボタンで始めたサイズ変更が、右のボタンを離しても終わらなかった。入れ子の Seinas が、応答なしの印を付けた後に再描画しなかった。IME の古い応答を新しい入力先へ適用していた。ポップアップに frame コールバックを返していなかった。ポップアップの grab の間に離したボタンを、Seinas の操作に伝えていなかった。
 
-### 置くファイル(v0.4.0)
+### 置くファイル(v0.4.1)
 
-release `v0.4.0` の成果物です。大きさと SHA-256 は、release の `SHA256SUMS` と同じになるはずのものです(2026-11-04 に、`8314851` で、push の確かめを外した `tools/release-standalone.sh v0.4.0` を手元で動かして作った。実行ファイルは、ソースと Rust と Cargo.lock が同じなら同じバイトになる(`docs/release.md` の「再現可能なビルド」)。その後のコミットは文書とテストだけ)。release を作ったら、`SHA256SUMS` と見比べてください。
+release `v0.4.1` の成果物です。大きさと SHA-256 は、release の `SHA256SUMS` と同じになるはずのものです(2026-11-30 に、`4bf707d` を取り出した worktree で、push の確かめを外した `tools/release-standalone.sh v0.4.1` を動かして作った。実行ファイルは、ソースと Rust と Cargo.lock が同じなら同じバイトになる(`docs/release.md` の「再現可能なビルド」)。その後のコミットは文書だけ)。release を作ったら、`SHA256SUMS` と見比べてください。
 
 | release の上の名前 | 置き場(ZeikOS のイメージ。例) | 大きさ(バイト) | SHA-256 |
 | --- | --- | --- | --- |
-| `seinas-standalone` | `/bin/linux/seinas-standalone` | 9,809,392 | `07f0d53735a5774d1b4c870bd76b43d936b02f742d2b654a0fbc9c825757226d` |
-| `seinas-standalone-v0.4.0-third-party.tar.gz` | 実行ファイルと一緒に(第三者のライセンス文と著作権表示) | 71,568 | `6f77a26519db9dee8acf920efdfeffcd632fe16d45106fb93fae1c34d504b897` |
-| `seinas-taskbar` | `/bin/linux/seinas-taskbar` | 5,370,440 | `836a8facf2ebe9ca69e8d4a734d38581a771065973bf127a5c857c6a9ce89b94` |
-| `seinas-taskbar-v0.4.0-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 63,118 | `93ef559bc2075e840fc09d01b3786371d6637ef5293ba9d5fc30f09a4c467cde` |
-| `seinas-wallpaper` | `/bin/linux/seinas-wallpaper` | 1,724,680 | `2a56bd91aa924d5055b7afaca388f44e48bd0a585708e8fcad73c8b0c61e6223` |
-| `seinas-wallpaper-v0.4.0-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 36,138 | `d6062c2d08691647c89fd97550a6a42cefed725c936743d66bcbfcfd6b8b522e` |
-| `zeyes-min` | `/bin/linux/zeyes-min` | 1,753,736 | `e80821a2c0409a07f21d8258844a6a9692e622a2374f80fb97b7995db17194d4` |
-| `zeyes-min-v0.4.0-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 32,044 | `72824cb8644d8d683a1d15644ff6a0f475a0116732cc86a444780c6c8c98e61c` |
-| `seinas-wallpapers-v0.4.0.tar.gz` | 開いて、中の 4 つを `/usr/share/seinas/wallpapers/` に(下の「同梱の壁紙」) | 2,208,866 | `eeb0911d2b4cab582ece17a1aa34b2f3ea5d68dc2fb8338819f036a4c61e4596` |
+| `seinas-standalone` | `/bin/linux/seinas-standalone` | 9,813,040 | `490ffa21c9aeda606fd72a26385256f7b7ce45068af39a543687df873a0b9d7f` |
+| `seinas-standalone-v0.4.1-third-party.tar.gz` | 実行ファイルと一緒に(第三者のライセンス文と著作権表示) | 71,580 | `0109fc6fd653279dbd3e03796927aa0897ffde6cb53e5f9c12f1db5cd3a3693d` |
+| `seinas-taskbar` | `/bin/linux/seinas-taskbar` | 5,549,304 | `c1313d683b8489e5165b9159587909fc83e55c8669e2509d582d6737c6f358ea` |
+| `seinas-taskbar-v0.4.1-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 63,120 | `5ba3c9476ead757c3f8b0d4869ade9eb01b6418e3335c12cd1d148dcd6b8bb71` |
+| `seinas-wallpaper` | `/bin/linux/seinas-wallpaper` | 1,724,720 | `6859061b1c3fdfc9eeb4028e16631e86c5872e46862dd5cfafb27b614b139202` |
+| `seinas-wallpaper-v0.4.1-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 36,135 | `55a2f50a5c9a56f2f098a869afb786dc94b8234b443ad0c602954bd8b378465e` |
+| `zeyes-min` | `/bin/linux/zeyes-min` | 1,753,480 | `e02847bce7a9f9a77f9260012f5e652cab2b68e077ea39d3a9cd9564bf2e027b` |
+| `zeyes-min-v0.4.1-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 32,042 | `957a43627f9dff00a716def4eb32dbf221c997a04d8c72f8645ee81be559c285` |
+| `seinas-wallpapers-v0.4.1.tar.gz` | 開いて、中の 4 つを `/usr/share/seinas/wallpapers/` に(下の「同梱の壁紙」) | 2,208,866 | `4cb11e4054bb23491dc35b7fb0f212869c342ff05c5bfd506df216f0a572099b` |
 
 - 置き場の名前は、v0.2.0・v0.3.0 と同じく、ZeikOS の側が決めます(上の表の置き場は、v0.3.0 の `/bin/linux/` に合わせた例)。取り込みは ZeikOS の側が行います。
-- 実行ファイルのうち、コンポジタとタスクバーは 4 MiB(4,194,304 バイト)を越えます。v0.3.0 のときも越えていて(9,095,904 と 4,966,232 バイト)、ZeikOS の上で動いたので、実行ファイルは 4 MiB の制限の外にある置き方と見ています(ZeikOS の側の確かめを待つ)。
+- ZeikOS は、ext2 の二重間接ブロックまで読み(2026-10-19 から。4 KiB のブロックで約 4 GiB までのファイル)、実行ファイルは 16 MiB まで受けます(`kernel/src/syscall.rs` の `MAX_EXECUTABLE_SIZE`。ZeikOS の CC の調べを、zeikos の 7eb04c3c のソースで確かめた)。4 MiB を越える実行ファイル(コンポジタとタスクバー)も、そのまま置けます。どの実行ファイルも 16 MiB より小さい(上の表)。
 - 第三者のライセンス文と著作権表示のアーカイブ(`*-third-party.tar.gz`)は、実行ファイルと一緒に置くか、配り方に合わせて置きます(実行には要らない)。
 
 #### 同梱の壁紙
 
-- `seinas-wallpapers-v0.4.0.tar.gz` を開くと、`seinas-wallpapers-v0.4.0/` の下に `torch-16x9.png`(1,729,376 バイト)、`torch-4x3.png`(474,583 バイト)、`LICENSE`、`README.md` があります。この 4 つを `/usr/share/seinas/wallpapers/` に置きます。
+- `seinas-wallpapers-v0.4.1.tar.gz` を開くと、`seinas-wallpapers-v0.4.1/` の下に `torch-16x9.png`(1,729,376 バイト)、`torch-4x3.png`(474,583 バイト)、`LICENSE`、`README.md` があります。この 4 つを `/usr/share/seinas/wallpapers/` に置きます。
 - 壁紙は、既定で `XDG_DATA_DIRS` の各々の下の `seinas/wallpapers` を探し、`XDG_DATA_DIRS` が無ければ `/usr/local/share` と `/usr/share` の下を探します(どれも絶対パス)。なので、`/usr/share/seinas/wallpapers/` に置けば、環境変数は要りません。`XDG_DATA_DIRS` を別の値にしているときは、その下に置くか、`SEINAS_WALLPAPERS=/usr/share/seinas/wallpapers` を渡します(`SEINAS_WALLPAPERS` が、いちばん先に探す置き場)。
-- 2 枚とも 4 MiB より小さいので、ZeikOS 向けに縮めた画像は要りません。1280x800 の画面では、比のいちばん近い `torch-16x9.png`(1920x1080)を読み、塗りつぶし(左右が約 10% 切れる)で出します。読んでから縮めるまでの間、約 8.3 MB(1920x1080 × 4 バイト)をメモリーに置きます。
+- ZeikOS 向けに縮めた画像は要りません(ZeikOS は 4 MiB を越えるファイルも読むが、2 枚とも、もともと 4 MiB より小さい)。1280x800 の画面では、比のいちばん近い `torch-16x9.png`(1920x1080)を読み、塗りつぶし(左右が約 10% 切れる)で出します。読んでから縮めるまでの間、約 8.3 MB(1920x1080 × 4 バイト)をメモリーに置きます。
 - 壁紙の共有メモリーは、出力の大きさ(1280x800 で 4,096,000 バイト)です。今の ZeikOS の memfd(1 つ 4096 ページ = 16 MiB、全体で 16,384 ページ、16 個まで。zeikos の `kernel/src/shm.rs`)に収まります。
 - 置かなければ、壁紙は色(`191e28`)だけを出し、`no config file and no bundled wallpaper` を 1 行出します。
 
@@ -111,12 +120,12 @@ release `v0.4.0` の成果物です。大きさと SHA-256 は、release の `SH
 
 #### フォント
 
-- 置きません。同梱のフォントは 3 本とも 4 MiB を越え(`BIZUDPGothic-Regular.ttf` 4,669,688、`BIZUDGothic-Regular.ttf` 4,667,380、`unifont_jp-18.0.01.otf` 5,250,304 バイト)、今の ZeikOS では 1 つのファイルが 4 MiB 未満でなければならないためです。
+- 今は置きません(置くかは、別に決めます)。同梱のフォント(`BIZUDPGothic-Regular.ttf` 4,669,688、`BIZUDGothic-Regular.ttf` 4,667,380、`unifont_jp-18.0.01.otf` 5,250,304 バイト)は 4 MiB を越えますが、ZeikOS は二重間接ブロックまで読むので、読める大きさです(v0.4.0 のこの節にあった「1 つのファイルは 4 MiB 未満」は、2026-10-19 からの ZeikOS には当てはまらない)。
 - フォントが無くても、4 つとも動きます。文字を描かないだけです。
   - コンポジタ:ウィンドウのタイトルの文字を描きません。起動のときに、フォントを読めない WARN の行を 3 行出します(既定の置き場が `target/fonts` の相対のパスのため)。
   - タスクバー:時計の文字と、隠れたタスクの一覧のタイトルを描きません(アイコンと印と地は描く)。起動のときに、`cannot read the font target/fonts/BIZUDPGothic-Regular.ttf: …` と `cannot read the font target/fonts/unifont_jp-18.0.01.otf: …` の 2 行を出します。
   - 壁紙と zeyes-min:文字を使いません。
-- 文字を出すには、4 MiB 未満のフォント(たとえば、使う文字だけに減らしたもの)を作るか、ZeikOS が 4 MiB 以上のファイルを読めるようになるのを待ちます。どちらにするかは未決です。
+- 文字を出すには、フォントを置きます(どのフォントを、どの置き場に置くかは未決)。
 
 #### xkb
 
@@ -167,7 +176,9 @@ ZeikOS のバグ探しで分かった制限に、4 つのプログラムが当�
 - strace の記録と道具は、リポジトリには入れていません(運用者の手元の `docs/notes/zeikos-v040/`)。
 - 前提:ZeikOS の上で入力(キーボード・ポインター)をコンポジタへ渡すようになったら、上の「当たりうる所」を、その形で確かめ直します。
 
-### ZeikOS の側に要るもの(v0.4.0)
+### ZeikOS の側に要るもの(v0.4.1)
+
+v0.4.0 と同じです(下)。v0.4.1 で変わるのは、`.desktop` とアイコンの `open` に O_NONBLOCK が付くことだけです(上の「v0.4.0 からの変更」)。
 
 v0.3.0(コンポジタとタスクバー)で要ったもの(`ppoll`・`poll`・`clock_gettime(CLOCK_REALTIME)`・`clock_nanosleep(CLOCK_MONOTONIC)`。`docs/zeikos-requirements.md`、`docs/taskbar.md` の「ZeikOS の上で動かすときの前提」)に加えて、壁紙と zeyes-min をつなぐと、次のものが要ります。数は、上の strace(1280x800)で確かめた値です。
 

@@ -110,7 +110,7 @@ fallback = BIZ UDPGothic
 ZeikOS の上で要るもの:
 
 - ファイルの mmap(`PROT_READ`、`MAP_SHARED` か `MAP_PRIVATE`、fd を渡すもの)。無くても、ヒープへ読む形で動きますが、プロセスごとに約 10 MB 増えます。
-- 4 MiB を越えるファイルを読めること(同梱のフォントが、すでに越えている。ext2 の 2 段目の間接ブロック)。
+- 4 MiB を越えるファイルを読めること(同梱のフォントが、すでに越えている。ext2 の 2 段目の間接ブロック)。ZeikOS は 2026-10-19 から読む(`docs/zeikos-requirements.md`)。
 - 置き場を調べるときだけ:ディレクトリを読む `getdents64` と、`O_DIRECTORY` の `open`、`stat`(シンボリックリンクをたどる)。設定のファイルが無ければ使いません。
 - 同梱の置き場 `/usr/share/seinas/fonts` に、3 つのフォント(UI、端末用、フォールバック)を置くこと。
 
