@@ -270,8 +270,10 @@ pub fn paint_title_bar(
     } else {
         (INACTIVE_BAR, INACTIVE_TITLE)
     };
+    // 幅は、コンテンツの幅の上限(`MAX_WINDOW_SIZE`)で抑えてある。掛け算は usize で行う。
     let width = width.max(1);
-    let mut pixels = [bar[2], bar[1], bar[0], 0xff].repeat((width * TITLE_BAR_HEIGHT) as usize);
+    let mut pixels =
+        [bar[2], bar[1], bar[0], 0xff].repeat(width as usize * TITLE_BAR_HEIGHT as usize);
     icon.draw_onto(
         &mut pixels,
         width,

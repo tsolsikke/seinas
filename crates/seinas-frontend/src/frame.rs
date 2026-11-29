@@ -170,7 +170,7 @@ impl Shadow {
         // 矩形の中の点の濃さ。(fx, fy) は、影の矩形の縁からの外向きの距離(横と縦)。
         let alpha = |fx: f32, fy: f32| SHADOW_OPACITY * shadow_falloff(fx) * shadow_falloff(fy);
         let image = |iw: i32, ih: i32, at: &dyn Fn(i32, i32) -> (f32, f32)| {
-            let mut pixels = vec![0u8; (iw.max(1) * ih.max(1) * 4) as usize];
+            let mut pixels = vec![0u8; iw.max(1) as usize * ih.max(1) as usize * 4];
             for y in 0..ih {
                 for x in 0..iw {
                     let (fx, fy) = at(x, y);

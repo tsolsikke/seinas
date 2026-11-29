@@ -59,7 +59,8 @@
 //! 消す。ポップアップは、出した順に 1 から番号を付ける。`decoration server-side`・
 //! `decoration client-side` の行は、装飾のオブジェクトが無ければ作り、そのモードを求める。届いた configure に
 //! 応じたら commit して、`window: decoration committed` を書く。`cursor X Y W H` の行は、text-input の
-//! カーソルの矩形を変えて commit する。`text-input disable`・`text-input enable` の行は、text-input を無効・有効にして
+//! カーソルの矩形を変えて commit する。`geometry X Y W H` の行は、ウィンドウの幾何を
+//! (xdg_surface.set_window_geometry)そのまま送って commit する(大きすぎる値や 0 以下の値も、確かめずに送る)。`text-input disable`・`text-input enable` の行は、text-input を無効・有効にして
 //! commit する(有効にするときは、カーソルの矩形も送る)。`pong` の行は、`--ignore-ping` で
 //! 返していない ping に pong を返し、`window: ponged` を書く。`sync` の行が届くと、それまでの
 //! 頼みをコンポジタが処理し終えたときに `window: synced` を書く。
@@ -452,6 +453,19 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 if let [n, x, y, token] = numbers[..] {
                     wire.reposition_popup(n as usize, x as i32, y as i32, token as u32)?;
                 }
+            }
+            if let Some(rest) = command.strip_prefix("geometry ") {
+                let values: Vec<i32> = rest
+                    .split_whitespace()
+                    .map(|v| {
+                        v.parse()
+                            .map_err(|_| format!("geometry needs X Y W H: {rest}"))
+                    })
+                    .collect::<Result<_, _>>()?;
+                let [x, y, w, h] = values[..] else {
+                    return Err(format!("geometry needs X Y W H: {rest}"));
+                };
+                wire.set_geometry(x, y, w, h)?;
             }
             if command == "popup-cycle" {
                 wire.open_popup_cycle()?;

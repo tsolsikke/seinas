@@ -94,7 +94,7 @@ use smithay::{
         },
         pixman::PixmanRenderer,
         Color32F,
-        utils::with_renderer_surface_state,
+        utils::{with_renderer_surface_state, RendererSurfaceStateUserData},
     },
     desktop::{layer_map_for_output, LayerSurface as MappedLayer, PopupManager, WindowSurfaceType},
     input::{
@@ -2242,18 +2242,80 @@ fn shape(toplevel: &ToplevelSurface) -> Option<Shape> {
             .current()
             .geometry
     });
-    let (offset, content) = match geometry {
-        Some(rect) if rect.size.w > 0 && rect.size.h > 0 => (
-            Point::new(rect.loc.x, rect.loc.y),
-            Size::new(rect.size.w, rect.size.h),
-        ),
-        _ => (Point::new(0, 0), Size::new(size.w, size.h)),
-    };
+    // 決めたウィンドウの幾何は、面と subsurface を合わせた外接矩形に収める(xdg-shell の「effective window
+    // geometry」)。重ならなければ、決めていないものとして、面の大きさを使う。
+    let (offset, content) = geometry
+        .and_then(|rect| effective_geometry(rect, surface_tree_bounds(toplevel.wl_surface())?))
+        .unwrap_or((Point::new(0, 0), Size::new(size.w, size.h)));
     Some(Shape {
         bar: bar_height(decorated(toplevel)),
-        offset,
-        content,
+        offset: Point::new(
+            offset.x.clamp(-MAX_WINDOW_SIZE, MAX_WINDOW_SIZE),
+            offset.y.clamp(-MAX_WINDOW_SIZE, MAX_WINDOW_SIZE),
+        ),
+        content: Size::new(
+            content.w.min(MAX_WINDOW_SIZE),
+            content.h.min(MAX_WINDOW_SIZE),
+        ),
     })
+}
+
+/// ウィンドウのコンテンツ(ウィンドウの幾何)の幅と高さの上限と、ウィンドウの幾何の左上の、面の左上からのずれの
+/// 上限(ピクセル)。仕様では正しい大きさでも、これを超える分は Seinas の側で抑える(飾りの絵が、幅と高さに比例して
+/// 大きくなるため)。決め方は `docs/window-placement.md` の「ウィンドウの幾何」。
+pub const MAX_WINDOW_SIZE: i32 = 16384;
+
+/// 面 `surface` と、その subsurface を合わせた外接矩形(面の左上を原点にした、左上と右下の x、y)。描くものが無けれ
+/// ばNone。クライアントが決める subsurface の位置が大きくても溢れないよう、i64 で足す。
+fn surface_tree_bounds(surface: &WlSurface) -> Option<[i64; 4]> {
+    let mut bounds: Option<[i64; 4]> = None;
+    with_surface_tree_downward(
+        surface,
+        (0i64, 0i64),
+        |_, states, &(x, y)| {
+            let view = states
+                .data_map
+                .get::<RendererSurfaceStateUserData>()
+                .and_then(|data| data.lock().ok()?.view());
+            let Some(view) = view else {
+                // 面が map されていなければ、その子も見えない。
+                return TraversalAction::SkipChildren;
+            };
+            let (x, y) = (x + i64::from(view.offset.x), y + i64::from(view.offset.y));
+            let rect = [x, y, x + i64::from(view.dst.w), y + i64::from(view.dst.h)];
+            bounds = Some(match bounds {
+                Some(b) => [
+                    b[0].min(rect[0]),
+                    b[1].min(rect[1]),
+                    b[2].max(rect[2]),
+                    b[3].max(rect[3]),
+                ],
+                None => rect,
+            });
+            TraversalAction::DoChildren((x, y))
+        },
+        |_, _, _| {},
+        |_, _, _| true,
+    );
+    bounds
+}
+
+/// クライアントが決めたウィンドウの幾何 `rect` を、外接矩形 `bounds`([`surface_tree_bounds`])に収めたもの(左上と
+/// 大きさ)。重ならなければNone。
+fn effective_geometry(rect: Rectangle<i32, Logical>, bounds: [i64; 4]) -> Option<(Point, Size)> {
+    let x0 = i64::from(rect.loc.x).max(bounds[0]);
+    let y0 = i64::from(rect.loc.y).max(bounds[1]);
+    let x1 = (i64::from(rect.loc.x) + i64::from(rect.size.w)).min(bounds[2]);
+    let y1 = (i64::from(rect.loc.y) + i64::from(rect.size.h)).min(bounds[3]);
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let fit =
+        |v: i64| i32::try_from(v.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).unwrap_or(0);
+    Some((
+        Point::new(fit(x0), fit(y0)),
+        Size::new(fit(x1 - x0), fit(y1 - y0)),
+    ))
 }
 
 /// 外枠の左上が `location`、形が `shape` のウィンドウの、画面(surface)の左上。ウィンドウの幾何の左上を、コンテンツの
@@ -2989,4 +3051,51 @@ pub fn new_output(width: i32, height: i32) -> Output {
 /// [`delegate_frontend!`] が使う。
 pub fn log_new_toplevel() {
     info!("new toplevel");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
+        Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    #[test]
+    fn a_window_geometry_is_kept_within_the_surface_tree() {
+        let surface = [0, 0, 300, 200];
+        // 中に収まるものは、そのまま。
+        assert_eq!(
+            effective_geometry(rect(10, 20, 100, 50), surface),
+            Some((Point::new(10, 20), Size::new(100, 50)))
+        );
+        // はみ出す分は、面の外接矩形で切る。足すと i32 を越える値も、溢れない。
+        for (geometry, expected) in [
+            (rect(0, 0, 100_000_000, 150), (0, 0, 300, 150)),
+            (rect(0, 0, i32::MAX, i32::MAX), (0, 0, 300, 200)),
+            (rect(1, 1, i32::MAX, i32::MAX), (1, 1, 299, 199)),
+            (rect(-50, -50, 100, 100), (0, 0, 50, 50)),
+        ] {
+            let (x, y, w, h) = expected;
+            assert_eq!(
+                effective_geometry(geometry, surface),
+                Some((Point::new(x, y), Size::new(w, h))),
+                "{geometry:?}"
+            );
+        }
+        // 重ならなければ、決めていないものとして扱う(None)。
+        assert_eq!(effective_geometry(rect(300, 0, 10, 10), surface), None);
+        assert_eq!(effective_geometry(rect(i32::MIN, 0, 10, 10), surface), None);
+        // i32::MIN から i32::MAX の幅は、-1 で終わるので重ならない。
+        assert_eq!(
+            effective_geometry(rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX), surface),
+            None
+        );
+        // subsurface の位置が大きく、外接矩形が i32 を越えても、溢れない。
+        let wide = [0, 0, i64::from(i32::MAX) * 2, 10];
+        assert_eq!(
+            effective_geometry(rect(0, 0, i32::MAX, 10), wide),
+            Some((Point::new(0, 0), Size::new(i32::MAX, 10)))
+        );
+    }
 }

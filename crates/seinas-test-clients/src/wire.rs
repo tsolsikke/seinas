@@ -518,6 +518,13 @@ impl Wire {
         Ok(self.popups.len())
     }
 
+    /// ウィンドウの幾何を (`x`, `y`, `w`, `h`) にして(xdg_surface.set_window_geometry)、commit する。値は確かめない。
+    pub fn set_geometry(&mut self, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+        let body: Vec<u8> = [x, y, w, h].iter().flat_map(|v| v.to_le_bytes()).collect();
+        self.send(&message(XDG_SURFACE, 3, &body))?;
+        self.send(&message(SURFACE, 6, &[]))
+    }
+
     /// 互いに親になる 2 つのポップアップを頼む(コンポジタが断るはずの頼み)。1 つ目は、まだ役割の無い 2 つ目を
     /// 親にし、2 つ目は 1 つ目を親にする。絵は出さない。
     pub fn open_popup_cycle(&mut self) -> Result<(), String> {
