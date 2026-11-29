@@ -296,6 +296,7 @@ seat にキーボードがあります(入れ子の構成と、テスト用の�
 - 位置と大きさは、クライアントが xdg_positioner で頼んだもの(anchor rect、anchor、gravity、offset、大きさ)です。親は、ウィンドウか、ほかのポップアップか、layer surface(`zwlr_layer_surface_v1.get_popup`)です。
 - 画面からはみ出すときは、positioner の constraint_adjustment(反転、ずらし、縮め)を、決まりの順(反転、ずらし、縮め)で使い、収めます。計算は Smithay(`PositionerState::get_unconstrained_geometry`)に任せます。収める枠は、ウィンドウのポップアップでは使える範囲(タスクバーなどの exclusive zone を除いた所)、layer surface のポップアップでは画面の全体(タスクバー自身は、使える範囲の外にあるため)です。constraint_adjustment が無ければ、はみ出したまま置きます。
 - 置き直しの頼み(xdg_popup.reposition。xdg_wm_base のバージョン 3)は、新しい positioner で置き直し、repositioned と configure を送ります。
+- 親を辿ると自分に戻るポップアップ(自分自身を親にしたもの、子のポップアップを親にしたもの)は、xdg_wm_base の invalid_popup_parent のエラーで断ります(そのクライアントだけが切られます)。断るのは Smithay の局所パッチです(`docs/smithay-patches.md`)。
 
 描き方:
 

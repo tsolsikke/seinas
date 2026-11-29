@@ -309,3 +309,29 @@ fn a_menu_opened_by_a_held_press_does_not_leave_the_press_held() {
     click(&mut seinas, 220, 200);
     other.wait_for_line("window: keyboard enter");
 }
+
+/// 親を辿ると自分に戻るポップアップ(自分自身を親にしたものと、互いに親になる 2 つ)は、xdg_wm_base の
+/// invalid_popup_parent(3)で断られ、そのクライアントだけが切られる。コンポジタは止まらず、ほかのクライアントに
+/// 答える(前は、親を辿るのが終わらず、コンポジタが止まった)。
+#[test]
+fn a_popup_parent_that_makes_a_cycle_is_refused() {
+    for (name, command) in [
+        ("popup-self-parent", "popup 20 30 60 40 parent=self"),
+        ("popup-cycle", "popup-cycle"),
+    ] {
+        let seinas = Compositor::start(name);
+        let mut other = seinas.connect_test_client(&["window"]);
+        other.wait_for_line("window: drawn");
+        let mut client = seinas.connect_test_client(&["window"]);
+        client.wait_for_line("window: drawn");
+        client.send_line(command);
+        // xdg_wm_base は、テスト用のクライアントの 6 番。
+        let error = next_line_starting(&client, "window: protocol error ");
+        assert!(
+            error.starts_with("window: protocol error object 6, code 3, "),
+            "{command}: {error}"
+        );
+        other.send_line("sync");
+        other.wait_for_line("window: synced");
+    }
+}

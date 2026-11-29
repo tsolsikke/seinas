@@ -74,6 +74,8 @@ pub struct PopupSpec {
     pub adjust: u32,
     /// xdg_popup.grab を、直前の押下(かキー)の serial で頼むか。
     pub grab: bool,
+    /// 親を、自分自身の xdg_surface にするか(コンポジタが断るはずの頼み。`parent=self`)。
+    pub parent_self: bool,
     /// 親を、いちばん新しいポップアップにするか(入れ子)。しなければ、ウィンドウが親。
     pub child: bool,
     /// 色(B, G, R, X)。
@@ -469,6 +471,11 @@ impl Wire {
             2,
             &[xdg_surface.to_le_bytes(), surface.to_le_bytes()].concat(),
         ))?;
+        let parent = if spec.parent_self {
+            xdg_surface
+        } else {
+            parent
+        };
         let positioner = self.positioner(spec, spec.anchor_x, spec.anchor_y)?;
         let popup = self.new_id();
         // xdg_surface.get_popup(新しい番号、親の xdg_surface、positioner)
@@ -509,6 +516,50 @@ impl Wire {
             frame: None,
         });
         Ok(self.popups.len())
+    }
+
+    /// 互いに親になる 2 つのポップアップを頼む(コンポジタが断るはずの頼み)。1 つ目は、まだ役割の無い 2 つ目を
+    /// 親にし、2 つ目は 1 つ目を親にする。絵は出さない。
+    pub fn open_popup_cycle(&mut self) -> Result<(), String> {
+        let wm_base = self.wm_base()?;
+        let mut xdg_surfaces = [0; 2];
+        for xdg_surface in &mut xdg_surfaces {
+            let surface = self.new_id();
+            self.send(&message(COMPOSITOR, 0, &surface.to_le_bytes()))?;
+            *xdg_surface = self.new_id();
+            self.send(&message(
+                wm_base,
+                2,
+                &[xdg_surface.to_le_bytes(), surface.to_le_bytes()].concat(),
+            ))?;
+        }
+        let positioner = self.new_id();
+        self.send(&message(wm_base, 1, &positioner.to_le_bytes()))?;
+        // xdg_positioner.set_size(10、10)と set_anchor_rect(0、0、1、1)
+        let values = |values: &[i32]| {
+            values
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>()
+        };
+        self.send(&message(positioner, 1, &values(&[10, 10])))?;
+        self.send(&message(positioner, 2, &values(&[0, 0, 1, 1])))?;
+        let [first, second] = xdg_surfaces;
+        for (xdg_surface, parent) in [(first, second), (second, first)] {
+            let popup = self.new_id();
+            // xdg_surface.get_popup(新しい番号、親の xdg_surface、positioner)
+            self.send(&message(
+                xdg_surface,
+                2,
+                &[
+                    popup.to_le_bytes(),
+                    parent.to_le_bytes(),
+                    positioner.to_le_bytes(),
+                ]
+                .concat(),
+            ))?;
+        }
+        Ok(())
     }
 
     /// `spec` の大きさと向きで、anchor rect の左上が (`x`, `y`) の positioner を作る。

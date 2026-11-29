@@ -49,11 +49,12 @@
 //!
 //! 標準入力から `title TEXT` の行が届くと、タイトルを `TEXT` に変える。`maximize`、`unmaximize`、`minimize` の行が
 //! 届くと、xdg_toplevel の set_maximized、unset_maximized、set_minimized を頼む。
-//! `popup X Y W H [grab] [child] [adjust=N] [anchor=N] [gravity=N] [color=RRGGBB]` の行は、ポップアップ(xdg_popup)を
+//! `popup X Y W H [grab] [child] [parent=self] [adjust=N] [anchor=N] [gravity=N] [color=RRGGBB]` の行は、ポップアップ(xdg_popup)を
 //! 出す。anchor rect は、ウィンドウの幾何の左上から (X, Y) の 1x1。anchor と gravity は xdg_positioner の値(既定は 8、
 //! bottom_right)、adjust は constraint_adjustment(slide_x 1、slide_y 2、flip_x 4、flip_y 8、resize_x 16、resize_y 32 の
 //! 和。既定は 0)。grab は、直前の押下かキーの serial で xdg_popup.grab を頼む(`--pointer` か `--keyboard` が要る)。
-//! child は、いちばん新しいポップアップを親にする(入れ子)。色の既定は 8000ff(紫)。`popup-move N X Y TOKEN` の行は、
+//! child は、いちばん新しいポップアップを親にする(入れ子)。parent=self は、自分自身を親にする(コンポジタが
+//! 断るはずの頼み)。`popup-cycle` の行は、互いに親になる 2 つのポップアップを頼む(これも断られるはずの頼み)。色の既定は 8000ff(紫)。`popup-move N X Y TOKEN` の行は、
 //! ポップアップ N の anchor rect を (X, Y) へ変える(xdg_popup.reposition)。`popup-close N` の行は、ポップアップ N を
 //! 消す。ポップアップは、出した順に 1 から番号を付ける。`decoration server-side`・
 //! `decoration client-side` の行は、装飾のオブジェクトが無ければ作り、そのモードを求める。届いた configure に
@@ -72,6 +73,8 @@
 //! - `window: popup 1 configure X Y W H`(xdg_popup.configure)、`window: popup 1 drawn WxH`(その大きさの絵を出し、コンポジタが描いた(frame コールバックが届いた))、
 //!   `window: popup 1 done`(popup_done。書いてから、すぐ消す)、`window: popup 1 repositioned TOKEN`。ポインターと
 //!   キーボードの enter がポップアップの面なら、`window: pointer enter popup 1 X Y`、`window: keyboard enter popup 1`。
+//! - `window: protocol error object N, code C, "TEXT"`: コンポジタから protocol error(wl_display.error)が届いたとき。
+//!   書いてから終わる。
 //! - `window: wm_capabilities []`: コンポジタができることの並び(xdg_toplevel.wm_capabilities)が届くたびに1行。
 //! - `window: drawn`: 最初の絵をコンポジタが描いたとき(frameコールバックが届いたとき)に1回。
 //! - `window: resized WxH`: `--follow-size` で、新しい大きさの絵を commit したとき。
@@ -118,7 +121,7 @@ struct Options {
     accept_drop: bool,
 }
 
-/// `popup` の行の残り(`X Y W H [grab] [child] [adjust=N] [anchor=N] [gravity=N] [color=RRGGBB]`)を読む。
+/// `popup` の行の残り(`X Y W H [grab] [child] [parent=self] [adjust=N] [anchor=N] [gravity=N] [color=RRGGBB]`)を読む。
 pub(crate) fn parse_popup(text: &str) -> Result<PopupSpec, String> {
     let mut words = text.split_whitespace();
     let mut number = || -> Result<i32, String> {
@@ -137,6 +140,7 @@ pub(crate) fn parse_popup(text: &str) -> Result<PopupSpec, String> {
         gravity: 8,
         adjust: 0,
         grab: false,
+        parent_self: false,
         child: false,
         pixel: [0xff, 0x00, 0x80, 0xff],
     };
@@ -148,6 +152,7 @@ pub(crate) fn parse_popup(text: &str) -> Result<PopupSpec, String> {
         match word {
             "grab" => spec.grab = true,
             "child" => spec.child = true,
+            "parent=self" => spec.parent_self = true,
             _ if word.starts_with("adjust=") => spec.adjust = value("adjust=").ok_or(word)?,
             _ if word.starts_with("anchor=") => spec.anchor = value("anchor=").ok_or(word)?,
             _ if word.starts_with("gravity=") => spec.gravity = value("gravity=").ok_or(word)?,
@@ -309,6 +314,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     continue;
                 }
                 if let Some(error) = protocol_error(&event) {
+                    println!("window: protocol error {error}");
+                    let _ = std::io::stdout().flush();
                     return Err(format!("protocol error: {error}"));
                 }
                 if Some(event.object) == text_input {
@@ -445,6 +452,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 if let [n, x, y, token] = numbers[..] {
                     wire.reposition_popup(n as usize, x as i32, y as i32, token as u32)?;
                 }
+            }
+            if command == "popup-cycle" {
+                wire.open_popup_cycle()?;
             }
             if let Some(n) = command
                 .strip_prefix("popup-close ")
