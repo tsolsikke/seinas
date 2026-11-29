@@ -404,23 +404,11 @@ pub fn read_apps(
             if !seen.insert(id.clone()) {
                 continue;
             }
-            let text = match fs::metadata(&file) {
-                Ok(meta) if meta.len() > MAX_DESKTOP_FILE_BYTES => {
-                    notes.push(format!(
-                        "{} is not used: larger than {MAX_DESKTOP_FILE_BYTES} bytes",
-                        file.display()
-                    ));
-                    continue;
-                }
-                Ok(_) => match fs::read_to_string(&file) {
-                    Ok(text) => text,
-                    Err(e) => {
-                        notes.push(format!("{} is not used: {e}", file.display()));
-                        continue;
-                    }
-                },
-                Err(e) => {
-                    notes.push(format!("{} is not used: {e}", file.display()));
+            // 普通のファイルだけを、開いてから確かめて読む(FIFO などで止まらない。`seinas_icons::read_regular_file`)。
+            let text = match seinas_icons::read_regular_file(&file, MAX_DESKTOP_FILE_BYTES) {
+                Ok(text) => text,
+                Err(reason) => {
+                    notes.push(format!("{} is not used: {reason}", file.display()));
                     continue;
                 }
             };
@@ -640,6 +628,48 @@ mod tests {
         assert_eq!(names, ["alpha", "Beta"]);
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("bad.desktop is not used"), "{notes:?}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// applications の中の FIFO は、開く所で止まらずに、理由を書いて外す。前は、読みで止まった(タスクバーが動かない)。
+    #[test]
+    fn a_fifo_in_the_applications_directory_is_left_out() {
+        let root = std::env::temp_dir().join(format!("seinas-apps-fifo-{}", std::process::id()));
+        let applications = root.join("applications");
+        fs::create_dir_all(&applications).unwrap();
+        fs::write(
+            applications.join("ok.desktop"),
+            "[Desktop Entry]\nType=Application\nName=OK\nExec=/bin/true\n",
+        )
+        .unwrap();
+        let fifo = std::ffi::CString::new(
+            applications
+                .join("fifo.desktop")
+                .into_os_string()
+                .into_encoded_bytes(),
+        )
+        .unwrap();
+        // SAFETY: 名前は終端のある文字列。
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let dirs = vec![root.clone()];
+        std::thread::spawn(move || {
+            let _ = sender.send(read_apps(&dirs, None, None));
+        });
+        let (apps, notes) = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("read_apps did not return within 5 seconds");
+        assert_eq!(
+            apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>(),
+            ["OK"]
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("fifo.desktop is not used")
+                    && note.contains("is not a regular file")),
+            "{notes:?}"
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 }

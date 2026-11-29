@@ -13,8 +13,9 @@
 use std::{
     collections::HashMap,
     ffi::OsStr,
-    fs::File,
-    io::BufReader,
+    fs::{File, OpenOptions},
+    io::{BufReader, Read},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -24,6 +25,54 @@ pub const MAX_ICON_FILE_BYTES: u64 = 1024 * 1024;
 /// 読むアイコンの幅と高さの上限(ピクセル)。hicolor のいちばん大きい大きさ(512x512)まで。これより大きな画像は、
 /// どうせ 24 や 20 に縮めるので要らない。展開した絵は、上限でも 1 MiB(1 ピクセル 4 バイト)に収まる。
 pub const MAX_ICON_SIDE: u32 = 512;
+
+/// 読む `.desktop` のファイルの大きさの上限(64 KiB)。ふつうの `.desktop` は数 KB に収まる。
+pub const MAX_DESKTOP_FILE_BYTES: u64 = 64 * 1024;
+
+/// 名前 `name` を、データの置き場の中のファイルの名前(パスの 1 つの部分)として使ってよいか。空のもの、`/` を
+/// 含むもの、`..` を含むものは使わない。app_id はクライアントが決めるので、これで置き場の外を指させない。
+pub fn is_plain_file_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/') && !name.contains("..")
+}
+
+/// `path` を、普通のファイルのときだけ開く。大きさが `max_bytes` を越えるものも断る。開いたファイルと大きさを返す。
+///
+/// 待たない形(O_NONBLOCK)で開いてから、開いた fd の種類と大きさを確かめる(fstat)。FIFO やデバイスでも開く所で
+/// 止まらず、確かめてから開くまでの間にファイルが替わっても、開いたものを確かめる。symlink は辿る(flatpak などは、
+/// `.desktop` とアイコンのファイルを symlink で置く。辿った先も、同じく普通のファイルだけを読む)。普通のファイル
+/// では、O_NONBLOCK は読みに効かない。
+pub fn open_regular_file(path: &Path, max_bytes: u64) -> Result<(File, u64), String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "{} is {} bytes; files over {max_bytes} bytes are not read",
+            path.display(),
+            meta.len()
+        ));
+    }
+    Ok((file, meta.len()))
+}
+
+/// `path` を、普通のファイルのときだけ、文字列として読む([`open_regular_file`])。読む量も `max_bytes` までにする
+/// (確かめた後に伸びても)。
+pub fn read_regular_file(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let (file, _) = open_regular_file(path, max_bytes)?;
+    let mut text = String::new();
+    file.take(max_bytes)
+        .read_to_string(&mut text)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Ok(text)
+}
 
 /// 色(赤, 緑, 青)。
 pub type Rgb = [u8; 3];
@@ -337,13 +386,17 @@ pub fn parse_desktop_icon(text: &str) -> Option<String> {
 }
 
 /// app_id の `.desktop` のファイル(データの置き場の各々の `applications/<app_id>.desktop`。無ければ、小文字に
-/// した名前)の `Icon` の値。
+/// した名前)の `Icon` の値。パスの部分にならない app_id([`is_plain_file_name`])と、普通のファイルでないものは
+/// 読まない。
 pub fn desktop_icon(app_id: &str, dirs: &[PathBuf]) -> Option<String> {
+    if !is_plain_file_name(app_id) {
+        return None;
+    }
     let names = [app_id.to_owned(), app_id.to_lowercase()];
     for dir in dirs {
         for name in &names {
             let path = dir.join("applications").join(format!("{name}.desktop"));
-            if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(text) = read_regular_file(&path, MAX_DESKTOP_FILE_BYTES) {
                 if let Some(icon) = parse_desktop_icon(&text) {
                     return Some(icon);
                 }
@@ -380,6 +433,10 @@ pub fn find_icon_file(name: &str, dirs: &[PathBuf], size: u32) -> Option<PathBuf
         let allowed = dirs.iter().any(|dir| inside(dir));
         return (is_png && allowed && path.is_file()).then(|| path.to_owned());
     }
+    // 名前は、パスの 1 つの部分としてだけ使う(app_id をそのまま名前にすることがあるため)。
+    if !is_plain_file_name(name) {
+        return None;
+    }
     let name = name.strip_suffix(".png").unwrap_or(name);
     let themes: Vec<PathBuf> = dirs.iter().map(|dir| dir.join("icons")).collect();
     for size in sizes_for(size) {
@@ -415,17 +472,8 @@ pub fn find_app_icon(app_id: &str, dirs: &[PathBuf], size: u32) -> Option<PathBu
 /// [`MAX_ICON_FILE_BYTES`] を越えるもの、幅か高さが [`MAX_ICON_SIDE`] を越えるもの(画像のデータを読む前に断る)、
 /// 読めないものは、理由を返す。
 pub fn load_icon(path: &Path, size: u32) -> Result<Icon, String> {
-    let file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    let bytes = file
-        .metadata()
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?
-        .len();
-    if bytes > MAX_ICON_FILE_BYTES {
-        return Err(format!(
-            "{} is {bytes} bytes; icon files over {MAX_ICON_FILE_BYTES} bytes are not read",
-            path.display()
-        ));
-    }
+    // 探したときに普通のファイルでも、開くまでに替わりうるので、開いたものを確かめる。
+    let (file, _) = open_regular_file(path, MAX_ICON_FILE_BYTES)?;
     let limits = png::Limits {
         bytes: (MAX_ICON_SIDE * MAX_ICON_SIDE * 4) as usize + (1 << 20),
     };
@@ -826,5 +874,104 @@ mod tests {
         let mut pixels = [0u8, 0, 0, 0xff].to_vec();
         red.draw_onto(&mut pixels, 1, 0, 0);
         assert_eq!(&pixels[..3], &[0, 0, 128]);
+    }
+
+    /// `f` を別のスレッドで動かし、5 秒で返らなければ落とす(FIFO を開いて止まったときに、名前のある判定にする)。
+    fn returns_soon<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(f());
+        });
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("{what} did not return within 5 seconds"))
+    }
+
+    fn mkfifo(path: &Path) {
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: 名前は終端のある文字列。
+        assert_eq!(
+            unsafe { libc::mkfifo(name.as_ptr(), 0o600) },
+            0,
+            "mkfifo {}",
+            path.display()
+        );
+    }
+
+    #[test]
+    fn app_ids_that_are_not_plain_file_names_are_not_used_as_paths() {
+        for name in ["seinas.test", "org.example.App", "a-b_c"] {
+            assert!(is_plain_file_name(name), "{name}");
+        }
+        for name in ["", "a/b", "/abs", "..", "../x", "a..b", "x/.."] {
+            assert!(!is_plain_file_name(name), "{name:?}");
+        }
+        // 置き場の外の .desktop とアイコンは、app_id に / や .. を入れても読まない。
+        let share = temporary_share("traversal");
+        let outside = share.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(
+            outside.join("evil.desktop"),
+            "[Desktop Entry]\nIcon=seinas-test-folder\n",
+        )
+        .unwrap();
+        std::fs::copy(
+            test_data().join("icons/hicolor/24x24/apps/seinas-test-folder.png"),
+            outside.join("evil.png"),
+        )
+        .unwrap();
+        let dirs = vec![share.clone()];
+        for app_id in [
+            "../outside/evil",
+            &outside.join("evil").display().to_string(),
+        ] {
+            assert_eq!(desktop_icon(app_id, &dirs), None, "{app_id}");
+            assert_eq!(find_app_icon(app_id, &dirs, 24), None, "{app_id}");
+        }
+        assert_eq!(find_icon_file("../../outside/evil", &dirs, 24), None);
+        std::fs::remove_dir_all(&share).unwrap();
+    }
+
+    /// FIFO の .desktop とアイコンは、開く所で止まらずに断る。前は、書き手が来るまで open で止まった。
+    #[test]
+    fn a_fifo_is_not_read() {
+        let share = temporary_share("fifo");
+        let desktop = share.join("applications/seinas.test.fifo.desktop");
+        let icon = share.join("icons/hicolor/24x24/apps/seinas.test.fifo.png");
+        mkfifo(&desktop);
+        mkfifo(&icon);
+        let dirs = vec![share.clone()];
+        let found = returns_soon("desktop_icon on a FIFO", move || {
+            desktop_icon("seinas.test.fifo", &dirs)
+        });
+        assert_eq!(found, None);
+        let Err(reason) = returns_soon("load_icon on a FIFO", move || load_icon(&icon, 24)) else {
+            panic!("a FIFO was read as an icon");
+        };
+        assert!(reason.contains("is not a regular file"), "{reason}");
+        let reason = returns_soon("read_regular_file on a FIFO", move || {
+            read_regular_file(&desktop, MAX_DESKTOP_FILE_BYTES)
+        })
+        .expect_err("a FIFO was read");
+        assert!(reason.contains("is not a regular file"), "{reason}");
+        std::fs::remove_dir_all(&share).unwrap();
+    }
+
+    #[test]
+    fn a_regular_file_is_read_through_a_symlink_and_within_the_limit() {
+        let share = temporary_share("symlink");
+        let target = share.join("real.desktop");
+        std::fs::write(&target, "[Desktop Entry]\nIcon=seinas-test-folder\n").unwrap();
+        // flatpak などは、.desktop を symlink で置く。
+        std::os::unix::fs::symlink(&target, share.join("applications/seinas.test.link.desktop"))
+            .unwrap();
+        assert_eq!(
+            desktop_icon("seinas.test.link", std::slice::from_ref(&share)).as_deref(),
+            Some("seinas-test-folder")
+        );
+        std::fs::write(&target, vec![b'x'; MAX_DESKTOP_FILE_BYTES as usize + 1]).unwrap();
+        let reason = read_regular_file(&target, MAX_DESKTOP_FILE_BYTES).unwrap_err();
+        assert!(reason.contains("are not read"), "{reason}");
+        std::fs::remove_dir_all(&share).unwrap();
     }
 }

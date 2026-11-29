@@ -82,7 +82,7 @@ WAYLAND_DISPLAY=seinas-0-shell cargo run --locked -p seinas-taskbar
 ### アイコン
 
 - app_id から、`.desktop` のファイル(データの置き場の各々の `applications/<app_id>.desktop`)の `Icon` を読み、アイコンのテーマ(hicolor の `<大きさ>x<大きさ>/apps/<名前>.png`。`$HOME/.icons` とデータの置き場の各々の `icons`)と `pixmaps` から PNG を探します。`.desktop` が無ければ、app_id そのものを名前にして探します。大きさは 24 を先に、無ければ大きいもの、それも無ければ小さいものを使い、24 × 24 に収めます(縦横の比を保って中央)。
-- 読むのは PNG だけです(SVG は読まない)。読むのは、データの置き場のファイルだけで、`.desktop` に絶対パスが書いてあっても、データの置き場の外は読みません。読む前に、ファイルの大きさ(1 MiB まで)と、画像の幅・高さ(512 まで)を確かめます(`docs/adr/0007-png-for-app-icons.md`)。
+- 読むのは PNG だけです(SVG は読まない)。読むのは、データの置き場のファイルだけで、`.desktop` に絶対パスが書いてあっても、データの置き場の外は読みません。読む前に、ファイルの大きさ(1 MiB まで)と、画像の幅・高さ(512 まで)を確かめます(`docs/adr/0007-png-for-app-icons.md`)。app_id は、パスの 1 つの部分としてだけ使い(`/` か `..` を含むものは使わない)、`.desktop` とアイコンは、待たない形で開いてから普通のファイルかを確かめて読みます(FIFO などで止まらない。`docs/ui-spec.md` の「アプリのアイコン」)。
 - 見つからない・上限を越える・読めないときは、既定のアイコン(角の丸い四角の上の端に、タイトルバーの形の横の帯を付けた、自作の絵柄)にします。
 - アイコンは、app_id ごとに 1 回だけ探して読み、覚えて使い回します。ログに、次のどれかを 1 回出します。
   - `the icon of <app_id>: <パス>`
@@ -115,7 +115,7 @@ WAYLAND_DISPLAY=seinas-0-shell cargo run --locked -p seinas-taskbar
 
 アプリの一覧(`.desktop`。`crates/seinas-taskbar/src/apps.rs`):
 
-- 開くたびに、データの置き場(`$XDG_DATA_HOME`、`$XDG_DATA_DIRS` の各々。無ければ `~/.local/share`、`/usr/local/share`、`/usr/share`)の `applications/` の下の `.desktop` を読み直します。サブディレクトリは見ません。同じ desktop file id は、先の置き場のものだけを使います。1 つの置き場から 256 個まで、1 つのファイルは 64 KiB まで。並びは名前の順(大文字と小文字を区別しない)です。
+- 開くたびに、データの置き場(`$XDG_DATA_HOME`、`$XDG_DATA_DIRS` の各々。無ければ `~/.local/share`、`/usr/local/share`、`/usr/share`)の `applications/` の下の `.desktop` を読み直します。サブディレクトリは見ません。同じ desktop file id は、先の置き場のものだけを使います。1 つの置き場から 256 個まで、1 つのファイルは 64 KiB まで。普通のファイルだけを、待たない形で開いてから確かめて読みます(FIFO などは、理由をログに書いて外す)。並べる順は名前の順(大文字と小文字を区別しない)です。
 - 読むキーは、Desktop Entry の仕様(1.5)のうち、`Type`(Application だけ)、`Name`(`Name[ja]` などの国ごとの値。ロケールは `LC_ALL`・`LC_MESSAGES`・`LANG` の順に見る)、`Exec`、`Icon`、`Hidden`、`NoDisplay`、`Terminal`、`TryExec`、`Path` です。
 - 出さないもの:`Type` が Application でない、`Hidden=true`(後の置き場の同じ id も出さない)、`NoDisplay=true`、`TryExec` の実行ファイルが無い。
 - 対応しない指定は、黙って無視して違う条件で起こさないよう、その項目を一覧から外し、理由をログに 1 回出します(`<ファイル> is not used: <理由>`)。`Terminal=true`(端末で起こす形は無い)、`Exec` の無いもの(`DBusActivatable=true` だけのものを含む)、相対の `Path`、読めない値、Exec の中の知らないフィールドコード・引用していないシェルの記号など。

@@ -11,3 +11,5 @@ publish.workspace = true
 # アプリのアイコンの PNG を読む。壁紙(seinas-wallpaper)と同じもの。純 Rust。png を直に使ってよいのは、壁紙と
 # このクレートだけ(ADR 0007。CI と pre-push の check-deps で確かめる)。
 png = "=0.18.1"
+# ファイルを待たない形(O_NONBLOCK)で開くため(FIFO などで止まらないように)。
+libc = { workspace = true }
