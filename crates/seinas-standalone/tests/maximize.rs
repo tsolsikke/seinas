@@ -45,6 +45,7 @@ fn has_minimize_button(shot: &Shot) -> bool {
 }
 
 /// 次の configure の行(`WxH [状態]`)。状態は名前の順に並べ直す。ほかの行は読み飛ばす。
+#[track_caller]
 fn next_configure(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -73,6 +74,7 @@ fn button_x(width: usize, index: usize) -> usize {
     width - index * CLOSE_BUTTON - CLOSE_BUTTON / 2
 }
 
+#[track_caller]
 fn open_window(seinas: &Compositor, args: &[&str]) -> TestClient {
     let window = seinas.connect_test_client(&[&["window", "--follow-size"], args].concat());
     window.wait_for_line("window: drawn");
@@ -186,8 +188,14 @@ fn a_client_can_ask_to_be_maximized_and_minimized() {
     });
     seinas.pointer("motion 300 300");
     seinas.pointer("press");
+    // 押下がクライアントに届くと、クライアントはサイズ変更を頼む。入力が済み、その頼みも処理された(sync)後で、
+    // 元に戻す(次に届く configure は、戻したときのもの)。
+    window.wait_for_line("window: pointer button 0x110 pressed");
     seinas.pointer("motion 350 350");
     seinas.pointer("release");
+    seinas.input_done();
+    window.send_line("sync");
+    window.wait_for_line("window: synced");
     window.send_line("unmaximize");
     assert_eq!(
         next_configure(&window, "restored"),
@@ -225,8 +233,21 @@ fn the_minimize_button_appears_with_a_shell_component() {
     click(&mut seinas, button_x(WINDOW_WIDTH, 2), BAR / 2);
     list.wait_for_line(r#"toplevel 1: title="" app_id="" state=[minimized] outputs=1"#);
     seinas.wait_for_screen("no window", |shot| shot.pixel(2, BAR + 2) == BACKGROUND);
-    // 最小化している間は、その場所を押しても、何も起きない(背景)。
+    // 最小化している間は、その場所を押しても、何も起きない(背景。一覧の状態も変わらない)。押下が済んでから、
+    // 一覧の sync までに、状態の行が来ないことを見る。
     click(&mut seinas, 100, 100);
+    seinas.input_done();
+    list.send_line("sync");
+    loop {
+        let line = list.next_line("toplevels: synced");
+        assert!(
+            !line.starts_with("toplevel 1: "),
+            "the state changed: {line}"
+        );
+        if line == "toplevels: synced" {
+            break;
+        }
+    }
     // シェルの部品から activate すると、戻る。
     list.send_line("activate 1");
     list.wait_for_line(r#"toplevel 1: title="" app_id="" state=[activated] outputs=1"#);

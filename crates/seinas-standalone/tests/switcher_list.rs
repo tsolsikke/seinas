@@ -54,6 +54,7 @@ fn no_list(shot: &Shot, output: (usize, usize), rows: usize) -> bool {
     shot.pixel(x, y) != BORDER && shot.pixel(x + w - 1, y) != BORDER
 }
 
+#[track_caller]
 fn open_windows(seinas: &Compositor, count: usize) -> Vec<TestClient> {
     (0..count)
         .map(|i| {

@@ -24,6 +24,7 @@ const TASKBAR_BACKGROUND: [u8; 3] = seinas_theme::taskbar::BACKGROUND;
 const BLUE: [u8; 3] = [0x33, 0x66, 0x99];
 
 /// `seinas/wallpaper.conf` に `text` を書く。
+#[track_caller]
 fn write_config(seinas: &Compositor, text: &str) {
     let dir = seinas.config_dir().join("seinas");
     fs::create_dir_all(&dir).expect("the config directory");
@@ -31,6 +32,7 @@ fn write_config(seinas: &Compositor, text: &str) {
 }
 
 /// 壁紙が `width`x`height` の絵を出したと、ログに書くまで待つ。
+#[track_caller]
 fn wait_for_drawing(seinas: &Compositor, size: &str) {
     wait_for("the wallpaper drawn", || {
         seinas
@@ -77,6 +79,7 @@ const RED: [u8; 3] = [0xc0, 0x20, 0x20];
 const GREEN: [u8; 3] = [0x20, 0xa0, 0x40];
 
 /// `path` に、幅 `width`・高さ `height` の単色 `rgb` の PNG を書く(圧縮しない deflate の、いちばん小さな形)。
+#[track_caller]
 fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) {
     fn crc32(bytes: &[u8]) -> u32 {
         let mut crc = 0xffff_ffffu32;
@@ -139,6 +142,7 @@ fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) {
 }
 
 /// 同梱の壁紙の置き場のまね:16:9 の赤(`wide.png`)と、4:3 の緑(`four-three.png`)。
+#[track_caller]
 fn bundled_dir(seinas: &Compositor) -> std::path::PathBuf {
     let dir = seinas.config_dir().join("bundled");
     fs::create_dir_all(&dir).expect("the bundled directory");

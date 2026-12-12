@@ -20,7 +20,8 @@
 //!   `toplevels: finished`(manager が終わった)。
 //!
 //! 標準入力の 1 行が、1 つの頼み:`activate N`、`close N`、`maximize N`、`unmaximize N`、`minimize N`、
-//! `unminimize N`、`fullscreen N`、`unfullscreen N`、`rectangle N X Y W H`、`stop`。
+//! `unminimize N`、`fullscreen N`、`unfullscreen N`、`rectangle N X Y W H`、`stop`、`sync`(何も頼まない)。
+//! どの行の後にも sync を送り、`toplevels: synced` を書く。
 
 use std::{
     collections::HashMap,
@@ -225,7 +226,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             let Some((&command, rest)) = words.split_first() else {
                 continue;
             };
-            if command == "stop" {
+            if command == "sync" {
+                // 何も頼まず、下の sync だけを送る(それまでに届いたものを読み終えたことを知るため)。
+            } else if command == "stop" {
                 // zwlr_foreign_toplevel_manager_v1.stop
                 let manager = manager.ok_or("the manager is not bound")?;
                 wire.send(&message(manager, 0, &[]))?;

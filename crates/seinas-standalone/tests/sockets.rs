@@ -27,6 +27,7 @@ impl Drop for WorkDir {
     }
 }
 
+#[track_caller]
 fn work_dir(name: &str) -> WorkDir {
     sweep_stale_dirs();
     let dir = std::env::temp_dir().join(format!("seinas-{name}-{}", std::process::id()));
@@ -36,11 +37,13 @@ fn work_dir(name: &str) -> WorkDir {
 }
 
 /// seinas-standalone を、fake screen と引数 `args` で起こす(標準エラーは `dir/log`)。
+#[track_caller]
 fn start(dir: &Path, args: &[&str]) -> Running {
     start_with_env(dir, args, &[])
 }
 
 /// [`start`] と同じだが、環境変数 `env` も付ける。
+#[track_caller]
 fn start_with_env(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Running {
     let log = fs::File::create(dir.join("log")).expect("create the log file");
     Running(
@@ -60,6 +63,7 @@ fn start_with_env(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Running {
 }
 
 /// ソケット `socket` の global の名前(`test-client globals`)。
+#[track_caller]
 fn globals(socket: &Path) -> Vec<String> {
     let output = child_command(workspace_bin("seinas-test-clients", "test-client"))
         .arg("globals")
@@ -163,6 +167,7 @@ const IME_GLOBALS: [&str; 2] = [
 ];
 
 /// ログに `line` が出るまで待つ。
+#[track_caller]
 fn wait_for_log(dir: &Path, line: &str) {
     wait_for(line, || {
         fs::read_to_string(dir.join("log"))

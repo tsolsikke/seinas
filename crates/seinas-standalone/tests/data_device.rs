@@ -29,6 +29,7 @@ const A_AT: (i32, i32) = (10, 100);
 const B_AT: (i32, i32) = (220, 200);
 
 /// data device を使うウィンドウを出し、描かれてフォーカスが来るまで待つ。
+#[track_caller]
 fn window(seinas: &Compositor, args: &[&str]) -> TestClient {
     let client = seinas.connect_test_client(&[&["window", "--data-device"], args].concat());
     client.wait_for_line("window: drawn");
@@ -37,6 +38,7 @@ fn window(seinas: &Compositor, args: &[&str]) -> TestClient {
 }
 
 /// `line` が届くまで読み、それまでに届いた行(`line` を含む)を返す。
+#[track_caller]
 fn read_until(client: &TestClient, line: &str) -> Vec<String> {
     let mut lines = Vec::new();
     while lines.last().map(String::as_str) != Some(line) {
@@ -46,6 +48,7 @@ fn read_until(client: &TestClient, line: &str) -> Vec<String> {
 }
 
 /// (`x`, `y`)を押して離し、`client` に届くまで待つ(フォーカスを移し、押下の serial を作る)。それまでに届いた行を返す。
+#[track_caller]
 fn click(seinas: &mut Compositor, client: &TestClient, (x, y): (i32, i32)) -> Vec<String> {
     seinas.pointer(&format!("motion {x} {y}"));
     seinas.pointer("press");
@@ -54,6 +57,7 @@ fn click(seinas: &mut Compositor, client: &TestClient, (x, y): (i32, i32)) -> Ve
 }
 
 /// 標準入力の行 `line` を送り、クライアントの頼みをコンポジタが処理し終えるまで待つ。それまでに届いた行を返す。
+#[track_caller]
 fn request(client: &mut TestClient, line: &str) -> Vec<String> {
     client.send_line(line);
     client.send_line("sync");
@@ -66,6 +70,7 @@ fn has(lines: &[String], line: &str) -> bool {
 }
 
 /// しばらくの間に、`client` へ `prefix` で始まる行が届かない。
+#[track_caller]
 fn never_gets(client: &TestClient, prefix: &str) {
     let lines = client.lines_within(QUIET);
     assert!(
@@ -75,6 +80,7 @@ fn never_gets(client: &TestClient, prefix: &str) {
 }
 
 /// (`at`)で押したまま、`source` にドラッグ&ドロップを始めさせる。
+#[track_caller]
 fn start_drag(seinas: &mut Compositor, source: &mut TestClient, at: (i32, i32), text: &str) {
     seinas.pointer(&format!("motion {} {}", at.0, at.1));
     seinas.pointer("press");

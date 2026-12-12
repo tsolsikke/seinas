@@ -26,6 +26,7 @@ const MARGIN: [u8; 3] = [0x50, 0x50, 0x50];
 /// 左の Alt キー(evdev の番号)。
 const KEY_LEFT_ALT: u32 = 56;
 
+#[track_caller]
 fn connect(seinas: &Compositor, args: &[&str]) -> TestClient {
     let client = seinas.connect_test_client(&[&["window"], args].concat());
     client.wait_for_line("window: drawn");
@@ -56,7 +57,7 @@ fn shows_decorated_window(shot: &Shot, x0: usize, y0: usize) -> bool {
 #[test]
 fn a_window_without_a_decoration_object_gets_no_decoration() {
     let mut seinas = Compositor::start_with_input("dn");
-    let mut client = connect(&seinas, &["--no-decoration", "--pointer"]);
+    let client = connect(&seinas, &["--no-decoration", "--pointer"]);
     // 最初の configure では、タイトルバーのぶんを引かない大きさを伝える。
     seinas.wait_for_screen("the bare window", |shot| shows_bare_window(shot, 0, 0));
     // 上の端もコンテンツなので、押すとクライアントへ渡る(Seinas のタイトルバーではない)。
@@ -65,8 +66,7 @@ fn a_window_without_a_decoration_object_gets_no_decoration() {
     seinas.pointer("press");
     client.wait_for_line("window: pointer button 0x110 pressed");
     seinas.pointer("release");
-    client.send_line("sync");
-    client.wait_for_line("window: synced");
+    client.wait_for_line("window: pointer button 0x110 released");
     // 角も欠かない(左上の点も、このウィンドウ)。
     seinas.pointer("motion 0 0");
     client.wait_for_line("window: pointer motion 0 0");

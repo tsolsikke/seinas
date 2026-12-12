@@ -43,6 +43,7 @@ fn drag(seinas: &mut Compositor, from: (i32, i32), to: (i32, i32)) {
 }
 
 /// ウィンドウを 1 つ出すクライアントをつなぎ、描かれるまで待つ。
+#[track_caller]
 fn connect(seinas: &Compositor, args: &[&str]) -> TestClient {
     let client = seinas.connect_test_client(&[&["window", "--follow-size"], args].concat());
     client.wait_for_line("window: drawn");
@@ -50,6 +51,7 @@ fn connect(seinas: &Compositor, args: &[&str]) -> TestClient {
 }
 
 /// 次の行。ポインターのイベントの行は、読み飛ばす。
+#[track_caller]
 fn next_line(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -60,6 +62,7 @@ fn next_line(client: &TestClient, what: &str) -> String {
 }
 
 /// サイズ変更の configure(resizing つき)、再描画、最後の configure(resizing 無し)が、この順に届くこと。
+#[track_caller]
 fn expect_resize(client: &TestClient, (w, h): (usize, usize)) {
     assert_eq!(
         next_line(client, "the configure while resizing"),

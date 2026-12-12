@@ -52,6 +52,7 @@ fn shape(ink: &[(usize, usize)]) -> Vec<(usize, usize)> {
 }
 
 /// 左上のウィンドウのタイトルバーに、文字のピクセルが `enough` 個以上出るまで待ち、その位置を返す。
+#[track_caller]
 fn wait_for_title(seinas: &Compositor, what: &str, enough: usize) -> Vec<(usize, usize)> {
     let shot = seinas.wait_for_shot(what, |shot| {
         shows_window(shot, 0, 0, ACTIVE_BAR) && title_ink(shot, 0, 0, WINDOW_WIDTH).len() >= enough

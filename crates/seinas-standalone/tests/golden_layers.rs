@@ -140,6 +140,7 @@ fn main() {
 }
 
 /// 画面の端で反転したポップアップの画面(popup-flipped)。
+#[track_caller]
 fn popup_flipped() -> Shot {
     let seinas = Compositor::start_sized("gp", WIDTH, HEIGHT);
     let mut window = seinas.connect_test_client(&["window", "--size", "120x60"]);
@@ -163,6 +164,7 @@ const FILES: ((usize, usize), (usize, usize)) = ((69, 118), (866, 437));
 const TERMINAL: ((usize, usize), (usize, usize)) = ((904, 61), (786, 286));
 
 /// テスト用のウィンドウを出し、描かれるまで待つ。
+#[track_caller]
 fn window(
     seinas: &Compositor,
     title: &str,
@@ -192,6 +194,7 @@ fn drag(seinas: &mut Compositor, from: (usize, usize), to: (usize, usize)) {
 }
 
 /// 見本の画像と同じ配置の画面を作り、変わらなくなった所の画面を返す。
+#[track_caller]
 fn desktop(fonts: &Path) -> Shot {
     let (width, height) = DESKTOP;
     let mut seinas = Compositor::start_sized_with_input("gd", fonts, width, height);

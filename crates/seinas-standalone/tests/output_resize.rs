@@ -24,6 +24,7 @@ const TASKBAR: usize = seinas_theme::taskbar::HEIGHT as usize;
 const TASKBAR_BACKGROUND: [u8; 3] = seinas_theme::taskbar::BACKGROUND;
 
 /// 次の configure の行(`WxH [状態]`)。状態は名前の順に並べ直す。ほかの行は読み飛ばす。
+#[track_caller]
 fn next_configure(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -41,6 +42,7 @@ fn next_configure(client: &TestClient, what: &str) -> String {
 }
 
 /// 壁紙が `size` の絵を出したと、ログに書くまで待つ。
+#[track_caller]
 fn wait_for_wallpaper(seinas: &Compositor, size: &str) {
     wait_for(&format!("the wallpaper drawn at {size}"), || {
         seinas

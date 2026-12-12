@@ -151,14 +151,18 @@ pub struct TestClient {
 }
 
 impl TestClient {
-    /// 標準出力の次の1行。上限まで待っても届かなければ、何を待っていたかを添えて失敗する。
+    /// 標準出力の次の1行。上限まで待っても届かなければ、何を待っていたかを添えて失敗する(失敗の場所は、
+    /// 呼んだテストの行。`#[track_caller]`。クロージャの中の panic は呼んだ所を受け継がないので、本体で失敗する)。
+    #[track_caller]
     pub fn next_line(&self, what: &str) -> String {
-        self.lines
-            .recv_timeout(TIMEOUT)
-            .unwrap_or_else(|_| panic!("timed out while waiting for {what}"))
+        match self.lines.recv_timeout(TIMEOUT) {
+            Ok(line) => line,
+            Err(_) => panic!("timed out while waiting for {what}"),
+        }
     }
 
     /// `line` と同じ行が届くまで読む。ほかの行は読み飛ばす。
+    #[track_caller]
     pub fn wait_for_line(&self, line: &str) {
         while self.next_line(line) != line {}
     }
@@ -184,6 +188,7 @@ impl TestClient {
     }
 
     /// 次に届く「window: configure …」の行の、状態の並びの部分(`[activated]` など)。ほかの行は読み飛ばす。
+    #[track_caller]
     pub fn next_configure_states(&self, what: &str) -> String {
         loop {
             let line = self.next_line(what);
@@ -195,7 +200,8 @@ impl TestClient {
     }
 }
 
-/// 条件がそろうまで待つ。上限を過ぎたら、何を待っていたかを添えて失敗する。
+/// 条件がそろうまで待つ。上限を過ぎたら、何を待っていたかを添えて失敗する(失敗の場所は、呼んだテストの行)。
+#[track_caller]
 pub fn wait_for<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + TIMEOUT;
     loop {
@@ -425,46 +431,55 @@ impl Compositor {
     /// fake screen で起動し、最初の1枚(背景)が出て、ソケットで listen するまで待つ。
     ///
     /// `name` は、作業用の場所をテストごとに分けるための短い名前。
+    #[track_caller]
     pub fn start(name: &str) -> Self {
         Self::start_with_fonts(name, &font_dir())
     }
 
     /// [`Compositor::start`] と同じだが、フォントの置き場を `fonts` にする。
+    #[track_caller]
     pub fn start_with_fonts(name: &str, fonts: &Path) -> Self {
         Self::start_with(name, fonts, false)
     }
 
     /// [`Compositor::start`] と同じだが、テスト用の入力インターフェースを開く。ポインターのイベントは、
     /// [`Compositor::pointer`] で送る。
+    #[track_caller]
     pub fn start_with_input(name: &str) -> Self {
         Self::start_with(name, &font_dir(), true)
     }
 
     /// [`Compositor::start`] と同じだが、fake screen の大きさを `width` × `height` にする。
+    #[track_caller]
     pub fn start_sized(name: &str, width: usize, height: usize) -> Self {
         Self::start_full(name, &font_dir(), false, (width, height), &[], &[])
     }
 
     /// [`Compositor::start_with_input`] と同じだが、fake screen の大きさを `width` × `height` に、フォントの置き場を
     /// `fonts` にする。
+    #[track_caller]
     pub fn start_sized_with_input(name: &str, fonts: &Path, width: usize, height: usize) -> Self {
         Self::start_full(name, fonts, true, (width, height), &[], &[])
     }
 
     /// [`Compositor::start_with_input`] と同じだが、引数 `args` も付ける(`--ping-timeout 300` など)。
+    #[track_caller]
     pub fn start_with_input_and(name: &str, args: &[&str]) -> Self {
         Self::start_full(name, &font_dir(), true, (WIDTH, HEIGHT), args, &[])
     }
 
     /// [`Compositor::start_with_input`] と同じだが、環境変数 `env` も付ける(`XKB_CONFIG_ROOT` など)。
+    #[track_caller]
     pub fn start_with_input_env(name: &str, env: &[(&str, &str)]) -> Self {
         Self::start_full(name, &font_dir(), true, (WIDTH, HEIGHT), &[], env)
     }
 
+    #[track_caller]
     fn start_with(name: &str, fonts: &Path, test_input: bool) -> Self {
         Self::start_full(name, fonts, test_input, (WIDTH, HEIGHT), &[], &[])
     }
 
+    #[track_caller]
     fn start_full(
         name: &str,
         fonts: &Path,
@@ -536,6 +551,7 @@ impl Compositor {
     }
 
     /// 画面が `check` を満たすまで待つ。
+    #[track_caller]
     pub fn wait_for_screen(&self, what: &str, check: impl Fn(&Shot) -> bool) {
         wait_for(what, || {
             Shot::read(&self.dump)
@@ -545,18 +561,40 @@ impl Compositor {
     }
 
     /// テスト用の入力インターフェースへ、1行を送る(`motion 100 10`、`press`、`release` など)。
+    ///
+    /// 送った行は、コンポジタの入力のスレッドを通るので、クライアントのソケットとの間に順は無い。結果を見る前に、
+    /// その結果か、[`Compositor::input_done`] を待つ(`docs/standalone.md` の「テストの待ち方の決まり」)。
     pub fn pointer(&mut self, line: &str) {
         use std::io::Write;
         let stdin = self.process.0.stdin.as_mut().expect("the test input");
         writeln!(stdin, "{line}").expect("send a pointer event");
     }
 
+    /// それまでに送ったテストの入力の行を、コンポジタが処理し終えるまで待つ(`mark` の行を送り、それがログに出る
+    /// のを待つ。行は届いた順に扱う)。入力の結果が「何も起きないこと」のときに使う。結果の絵は、まだ描かれて
+    /// いないことがあるので、画面ではなく、クライアントへ届いたもの(configure など)で確かめる。
+    #[track_caller]
+    pub fn input_done(&mut self) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+        let mark = format!(
+            "m{}.",
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        self.pointer(&format!("mark {mark}"));
+        let line = format!("test input mark {mark}");
+        wait_for(&format!("the test input up to {mark}"), || {
+            self.log().contains(&line).then_some(())
+        });
+    }
+
     /// いまの画面。
+    #[track_caller]
     pub fn shot(&self) -> Shot {
         wait_for("the screen", || Shot::read(&self.dump))
     }
 
     /// 画面が `check` を満たすまで待ち、満たしたときの画面を返す。
+    #[track_caller]
     pub fn wait_for_shot(&self, what: &str, check: impl Fn(&Shot) -> bool) -> Shot {
         wait_for(what, || Shot::read(&self.dump).filter(|shot| check(shot)))
     }
@@ -676,6 +714,7 @@ impl Compositor {
     /// 引数 `args` を付ける。子のソケットは、作業用の場所の `seinas-0`(`XDG_RUNTIME_DIR` をそこにする)。
     /// 標準エラーは、作業用の場所の `nested.log` に書く。親は 1 つのウィンドウとして入れ子の Seinas を出し、
     /// キーボードのフォーカスも渡すので、テスト用の入力インターフェースのキーは、入れ子の Seinas に届く。
+    #[track_caller]
     pub fn start_nested(&self, args: &[&str]) -> Nested {
         let log = fs::File::create(self.dir.join("nested.log")).expect("create the nested log");
         let process = Running(

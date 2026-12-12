@@ -13,6 +13,7 @@ use std::{ffi::CString, fs, path::Path};
 
 use common::{Compositor, TestClient};
 
+#[track_caller]
 fn mkfifo(path: &Path) {
     let name = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
     // SAFETY: 名前は終端のある文字列。
@@ -24,6 +25,7 @@ fn mkfifo(path: &Path) {
     );
 }
 
+#[track_caller]
 fn connect(seinas: &Compositor, args: &[&str]) -> TestClient {
     let client = seinas.connect_test_client(&[&["window"], args].concat());
     client.wait_for_line("window: drawn");

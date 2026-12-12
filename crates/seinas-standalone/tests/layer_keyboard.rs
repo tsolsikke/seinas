@@ -18,6 +18,7 @@ const KEY_A: u32 = 30;
 const QUIET: Duration = Duration::from_millis(500);
 
 /// フォーカスを持つウィンドウを出す。
+#[track_caller]
 fn window(seinas: &Compositor) -> TestClient {
     let client = seinas.connect_test_client(&["window", "--keyboard"]);
     client.wait_for_line("window: drawn");
@@ -26,6 +27,7 @@ fn window(seinas: &Compositor) -> TestClient {
 }
 
 /// 画面の下の端(y 440〜480)に、層 `layer`、keyboard_interactivity `interactivity` の layer surface を出す。
+#[track_caller]
 fn layer(seinas: &Compositor, layer: &str, interactivity: &str) -> TestClient {
     let client = seinas.connect_shell_client(&[
         "layer",
@@ -50,6 +52,7 @@ fn click(seinas: &mut Compositor, x: i32, y: i32) {
 }
 
 /// キー A を押して離し、`to` に届くまで待つ。
+#[track_caller]
 fn type_a(seinas: &mut Compositor, to: &TestClient) {
     seinas.pointer(&format!("key {KEY_A} press"));
     seinas.pointer(&format!("key {KEY_A} release"));
@@ -57,6 +60,7 @@ fn type_a(seinas: &mut Compositor, to: &TestClient) {
 }
 
 /// しばらくの間に、`client` へ `line` が届かない。
+#[track_caller]
 fn never_gets(client: &TestClient, line: &str) {
     let lines = client.lines_within(QUIET);
     assert!(
@@ -95,6 +99,7 @@ fn an_exclusive_top_layer_keeps_the_keys_while_it_is_shown() {
 
 /// 層 `layer` の、keyboard_interactivity `interactivity` の layer surface は、押したときにフォーカスを取り、ほかを
 /// 押したら手放す。
+#[track_caller]
 fn takes_the_focus_on_press(name: &str, layer_name: &str, interactivity: &str) {
     let mut seinas = Compositor::start_with_input(name);
     let window = window(&seinas);

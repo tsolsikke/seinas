@@ -33,6 +33,7 @@ fn toplevel(number: usize, title: &str, app_id: &str, activated: bool, outputs: 
 }
 
 /// 一覧を受け取るクライアントをシェルのソケットへつなぎ、最初の一覧を受け取り終えるまで待つ。
+#[track_caller]
 fn connect_list(seinas: &Compositor, args: &[&str]) -> TestClient {
     let list = seinas.connect_shell_client(&[&["toplevels"], args].concat());
     list.wait_for_line("toplevels: ready");
@@ -40,6 +41,7 @@ fn connect_list(seinas: &Compositor, args: &[&str]) -> TestClient {
 }
 
 /// ウィンドウを出し、描かれるまで待つ。
+#[track_caller]
 fn open_window(seinas: &Compositor, args: &[&str]) -> TestClient {
     let window = seinas.connect_test_client(&[&["window"], args].concat());
     window.wait_for_line("window: drawn");

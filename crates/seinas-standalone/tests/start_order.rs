@@ -15,6 +15,7 @@ use common::{
 };
 
 /// 標準エラーを `log` に書く、`package` の実行ファイル `name` を、ソケット `socket` へつなぐように起こす。
+#[track_caller]
 fn start_client(dir: &Path, package: &str, name: &str, socket: &Path, log: &Path) -> Running {
     let nowhere = dir.join("no-data");
     Running(

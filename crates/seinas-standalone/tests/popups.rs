@@ -21,6 +21,7 @@ const KEY_TAB: u32 = 15;
 const KEY_LEFT_ALT: u32 = 56;
 
 /// 大きさ `size` のウィンドウを出し、描かれるまで待つ。ポインターとキーボードのイベントを書き出す。
+#[track_caller]
 fn window(seinas: &Compositor, size: &str) -> TestClient {
     let client = seinas.connect_test_client(&["window", "--pointer", "--keyboard", "--size", size]);
     client.wait_for_line("window: drawn");
@@ -28,6 +29,7 @@ fn window(seinas: &Compositor, size: &str) -> TestClient {
 }
 
 /// 届いた行のうち、`prefix` で始まる最初の行。ほかの行は読み飛ばす。
+#[track_caller]
 fn next_line_starting(client: &TestClient, prefix: &str) -> String {
     loop {
         let line = client.next_line(prefix);
@@ -45,12 +47,14 @@ fn click(seinas: &mut Compositor, x: i32, y: i32) {
 }
 
 /// `client` のウィンドウの(`x`, `y`)を押して離し、クライアントに届くまで待つ(grab に使う押下の serial を作る)。
+#[track_caller]
 fn click_client(seinas: &mut Compositor, client: &TestClient, x: i32, y: i32) {
     click(seinas, x, y);
     client.wait_for_line("window: pointer button 0x110 released");
 }
 
 /// grab するポップアップを出し、キーボードのフォーカスが移り、絵が出るまで待つ。`n` はポップアップの番号。
+#[track_caller]
 fn open_grabbing_popup(client: &mut TestClient, line: &str, n: usize) {
     client.send_line(line);
     client.wait_for_line(&format!("window: keyboard enter popup {n}"));

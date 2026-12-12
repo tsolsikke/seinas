@@ -59,6 +59,7 @@ fn has_icon(shot: &Shot, count: usize, index: usize) -> bool {
     (TOP + 10..TOP + 30).any(|y| (x - 10..x + 10).any(|x| shot.pixel(x, y) != TASKBAR_BACKGROUND))
 }
 
+#[track_caller]
 fn open_window(seinas: &Compositor, title: &str) -> TestClient {
     let window = seinas.connect_test_client(&["window", "--title", title]);
     window.wait_for_line("window: drawn");
@@ -271,6 +272,7 @@ fn a_taskbar_gives_up_when_the_compositor_does_not_appear() {
 
 /// コンポジタのプロセスを止める(`SIGSTOP`)か、動かし直す(`SIGCONT`)。止めている間、listen のソケットは残るので、
 /// connect は通るが、答えは返らない。
+#[track_caller]
 fn signal(seinas: &Compositor, signal: libc::c_int) {
     let pid = seinas.process.0.id() as libc::pid_t;
     // SAFETY: 自分が起こした子のプロセスへ、シグナルを送るだけ。
@@ -278,11 +280,13 @@ fn signal(seinas: &Compositor, signal: libc::c_int) {
 }
 
 /// タスクバーが終わるのを待ち、終わりの値とログを返す。
+#[track_caller]
 fn taskbar_ends(seinas: &Compositor, taskbar: &mut common::Running) -> (Option<i32>, String) {
     (exit_code(taskbar), seinas.taskbar_log())
 }
 
 /// タスクバーが終わるのを待ち、終わりの値を返す。終わらなければ、待つ上限で落ちる(待ち続けない)。
+#[track_caller]
 fn exit_code(taskbar: &mut common::Running) -> Option<i32> {
     wait_for("the taskbar to end", || {
         taskbar.0.try_wait().expect("look at the taskbar")
@@ -335,6 +339,7 @@ fn a_taskbar_ends_with_a_timeout_when_the_first_round_trip_is_not_answered() {
 
 /// テストの側の listener に 1 つだけつながせ、最初の要求を読んでから `answer` を書いて閉じる。終わった後、2 つ目の
 /// 接続が来ていない(試し直していない)ことを確かめて、タスクバーのログを返す。
+#[track_caller]
 fn serve_once(name: &str, answer: &[u8]) -> (Option<i32>, String) {
     let dir = compositor_dir(name);
     let path = dir.join("fake");
@@ -410,6 +415,7 @@ fn seinas_icons_default_body() -> [u8; 3] {
 }
 
 /// タスクバーのログに `text` が出るまで待つ。
+#[track_caller]
 fn wait_for_taskbar_log(seinas: &Compositor, text: &str) {
     wait_for(text, || seinas.taskbar_log().contains(text).then_some(()));
 }
@@ -457,12 +463,21 @@ fn the_taskbar_shows_app_icons_a_fixed_clock_and_logs_the_torch() {
 
 /// 400x300 の画面に、ウィンドウを `count` 個出す(隠れたタスクの確かめ)。並べられる幅は 400 - 8 - 122 = 270 で、
 /// 間隔 36 の場所が 7 つ。7 つ以上なら、トーチ、タスク 5 つ、末尾の「…」が並び、6 つ目から後ろのタスクが隠れる。
+#[track_caller]
 fn many_windows(name: &str, count: usize) -> (Compositor, common::Running, Vec<TestClient>) {
     let seinas = Compositor::start_sized_with_input(name, &common::font_dir(), 400, 300);
     let taskbar = seinas.connect_taskbar();
     let windows = (1..=count)
         .map(|i| open_window(&seinas, &format!("window {i}")))
         .collect();
+    // タスクバーが、全部のウィンドウを知るまで待つ(知る前に押すと、タスクの置き方が違い、別のタスクを押す)。最後に
+    // 開いたウィンドウは前面で、7 つ以上なら「…」に隠れ、その印が出る。タスクバーは、作られた順にウィンドウを
+    // 知るので、印が出れば、前のウィンドウも全部知っている。
+    assert!(count >= 7, "the mark needs 7 windows or more");
+    let mark_y = SMALL_TOP + (TASKBAR_HEIGHT - MARK_GAP - MARK_HEIGHT + 1) as usize;
+    seinas.wait_for_screen("the taskbar knowing all the windows", |shot| {
+        shot.pixel(MORE_X, mark_y) == seinas_theme::taskbar::HIDDEN_ACTIVE_MARK
+    });
     (seinas, taskbar, windows)
 }
 
@@ -472,6 +487,7 @@ const SMALL_TOP: usize = 300 - TASKBAR;
 const MORE_X: usize = 26 + 6 * 36 + 18;
 
 /// `line` を含む行が、タスクバーのログに `count` 回出るまで待つ。
+#[track_caller]
 fn wait_for_taskbar_log_times(seinas: &Compositor, line: &str, count: usize) {
     wait_for(line, || {
         (seinas.taskbar_log().matches(line).count() >= count).then_some(())
@@ -592,6 +608,7 @@ fn the_list_keeps_the_selected_window_when_another_closes() {
 }
 
 /// コンポジタが、ポップアップの grab を `count` 回受けるまで待つ(開いた後のキーと押下を、grab の後に届ける)。
+#[track_caller]
 fn wait_for_grabs(seinas: &Compositor, count: usize) {
     wait_for("the grab of the popup", || {
         (seinas.log().matches("a popup took a grab").count() >= count).then_some(())
@@ -599,6 +616,7 @@ fn wait_for_grabs(seinas: &Compositor, count: usize) {
 }
 
 /// `window` に、状態の並びが `states` の configure が届くまで読む。
+#[track_caller]
 fn wait_for_states(window: &TestClient, states: &str) {
     while window.next_configure_states(states) != states {}
 }
@@ -617,6 +635,7 @@ fn press_task_small(seinas: &mut Compositor, index: usize) {
 /// トーチのメニューに出す `.desktop` を、作業用の置き場 `dir` の下の `share/applications/` に作り、その `share` を返す。
 /// 起こせるもの(テスト用のクライアントのウィンドウ)、その場で失敗するもの(無いプログラム)、一覧から外すもの
 /// (引用していないシェルの記号)の 3 つ。名前の順は、Broken → Launched。
+#[track_caller]
 fn menu_apps(dir: &std::path::Path) -> std::path::PathBuf {
     let share = dir.join("share");
     let applications = share.join("applications");
@@ -644,6 +663,7 @@ fn menu_apps(dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// タスクバーを、トーチのメニューのアプリの置き場 `share` で起こす。
+#[track_caller]
 fn start_taskbar_with_apps(seinas: &Compositor, share: &std::path::Path) -> common::Running {
     let dir = seinas.config_dir();
     let log = fs::File::create(dir.join("taskbar.log")).expect("create the taskbar log");
@@ -715,6 +735,7 @@ fn torch_menu_starts_an_app_and_closes() {
 }
 
 /// トーチのメニューを開き、コンポジタがポップアップの grab を受けるまで待つ(`count` 回目)。
+#[track_caller]
 fn open_torch_menu(seinas: &mut Compositor, count: usize) {
     press_torch(seinas);
     wait_for("the grab of the torch menu", || {
@@ -723,6 +744,7 @@ fn open_torch_menu(seinas: &mut Compositor, count: usize) {
 }
 
 /// タスクバーのログに `line` が `count` 回出るまで待つ。
+#[track_caller]
 fn wait_for_taskbar_count(seinas: &Compositor, line: &str, count: usize) {
     wait_for(line, || {
         (seinas.taskbar_log().matches(line).count() >= count).then_some(())

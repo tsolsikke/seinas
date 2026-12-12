@@ -180,7 +180,7 @@ fn parse_options(args: impl Iterator<Item = String>) -> Result<Options, String> 
 /// テスト用の入力インターフェースに届いた1行を、ポインターのイベントに直す。`at` は、ポインターのいまの位置で、
 /// `motion` の行が届くたびに書き換える。
 /// テスト用の入力インターフェースの 1 行。
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum TestInput {
     Pointer(PointerInput),
     /// キー(evdev の番号)を押した・離した。
@@ -190,6 +190,8 @@ enum TestInput {
     },
     /// 固定された修飾キー(入れ子の構成で、親から届く wl_keyboard の mods_locked と同じもの)。
     Locked(u32),
+    /// 印(テストが、それより前の行を処理し終えたことを、ログで知るため)。
+    Mark(String),
     /// 出力(画面)の大きさが変わった(入れ子の構成で、親のウィンドウの大きさが変わったときと同じもの)。fake screen だけ。
     Output(u32, u32),
 }
@@ -207,6 +209,9 @@ fn parse_test_input(line: &str, at: &mut PointF) -> Result<TestInput, String> {
             _ => return Err(format!("key needs press or release: {line}")),
         };
         return Ok(TestInput::Key { code, pressed });
+    }
+    if let Some(text) = line.strip_prefix("mark ") {
+        return Ok(TestInput::Mark(text.trim().to_owned()));
     }
     if let Some(rest) = line.strip_prefix("output ") {
         let (width, height) =
@@ -572,6 +577,8 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
                             warn!("test input: {e}");
                         }
                     }
+                    // 行は届いた順に扱うので、この行を書いたときには、前の行は済んでいる。
+                    Ok(TestInput::Mark(text)) => info!("test input mark {text}"),
                     Err(message) => warn!("test input: {message}"),
                 }
             })?;

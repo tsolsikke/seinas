@@ -57,6 +57,7 @@ fn click(seinas: &mut Compositor, x: usize, y: usize) {
 }
 
 /// ウィンドウを1つ出すクライアントをつなぎ、描かれるまで待つ。
+#[track_caller]
 fn connect(seinas: &Compositor, args: &[&str]) -> TestClient {
     let client = seinas.connect_test_client(&[&["window"], args].concat());
     client.wait_for_line("window: drawn");

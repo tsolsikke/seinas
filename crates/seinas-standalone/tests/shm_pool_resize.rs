@@ -11,6 +11,7 @@ use common::{wait_for, Compositor};
 
 /// テスト用のクライアントで `wl_shm_pool.resize(size)` を送り、エラーで切られることと、その後もコンポジタが
 /// 動き、別のクライアントのウィンドウが出ることを確かめる。
+#[track_caller]
 fn resize_is_refused(name: &str, size: i32) {
     let mut seinas = Compositor::start(name);
     let size = size.to_string();

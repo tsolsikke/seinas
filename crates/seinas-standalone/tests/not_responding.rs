@@ -42,6 +42,7 @@ fn click_close(seinas: &mut Compositor, (x0, y0): (usize, usize)) {
     seinas.pointer("motion 600 450");
 }
 
+#[track_caller]
 fn open_window(seinas: &Compositor, args: &[&str]) -> TestClient {
     let window = seinas.connect_test_client(&[&["window", "--keyboard"], args].concat());
     window.wait_for_line("window: drawn");
@@ -49,6 +50,7 @@ fn open_window(seinas: &Compositor, args: &[&str]) -> TestClient {
 }
 
 /// キーボードのイベントの、次の行。ほかの行は読み飛ばす。
+#[track_caller]
 fn next_keyboard_line(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -58,6 +60,7 @@ fn next_keyboard_line(client: &TestClient, what: &str) -> String {
     }
 }
 
+#[track_caller]
 fn start(name: &str) -> (Compositor, TestClient) {
     let seinas = Compositor::start_with_input_and(name, &["--ping-timeout", "300"]);
     let list = seinas.connect_shell_client(&["toplevels"]);

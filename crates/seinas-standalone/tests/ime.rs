@@ -22,6 +22,7 @@ const KEY_TAB: u32 = 15;
 const KEY_LEFT_ALT: u32 = 56;
 
 /// ウィンドウのキーボードの、次の行(キー、enter、leave)。修飾キーの状態と keymap の行は読み飛ばす。
+#[track_caller]
 fn next_key_line(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -32,6 +33,7 @@ fn next_key_line(client: &TestClient, what: &str) -> String {
 }
 
 /// IME の、次のキーの行。
+#[track_caller]
 fn next_ime_key(ime: &TestClient, what: &str) -> String {
     loop {
         let line = ime.next_line(what);
@@ -42,6 +44,7 @@ fn next_ime_key(ime: &TestClient, what: &str) -> String {
 }
 
 /// キーボードを使うウィンドウを出し、フォーカスが来るまで待つ。
+#[track_caller]
 fn open_window(seinas: &Compositor, title: &str) -> TestClient {
     let window = seinas.connect_test_client(&["window", "--keyboard", "--title", title]);
     window.wait_for_line("window: drawn");
@@ -53,6 +56,7 @@ fn open_window(seinas: &Compositor, title: &str) -> TestClient {
 }
 
 /// テスト用の IME を、IME のためのソケットへつなぎ、grab を取るまで待つ。
+#[track_caller]
 fn connect_ime(seinas: &Compositor, args: &[&str]) -> TestClient {
     let mut all = vec!["ime"];
     all.extend(args);
@@ -68,6 +72,7 @@ fn tap(seinas: &mut Compositor, code: u32) {
 }
 
 /// ログに `text` が出るまで待つ。
+#[track_caller]
 fn wait_for_log(seinas: &Compositor, text: &str) {
     common::wait_for(text, || seinas.log().contains(text).then_some(()));
 }
@@ -93,6 +98,7 @@ fn keys_go_through_the_ime_and_come_back_to_the_window() {
 }
 
 /// `test-client globals` が書いた global の名前(`globals: done` まで)。
+#[track_caller]
 fn globals(client: &TestClient) -> Vec<String> {
     let mut found = Vec::new();
     loop {
@@ -414,6 +420,7 @@ const KEY_I: u32 = 23;
 const KEY_ENTER: u32 = 28;
 
 /// text-input の次の行(enter、leave、preedit、commit、delete、done)。
+#[track_caller]
 fn next_text_line(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -427,6 +434,7 @@ fn next_text_line(client: &TestClient, what: &str) -> String {
 }
 
 /// text-input の、done のほかの次の行。
+#[track_caller]
 fn next_text_change(client: &TestClient, what: &str) -> String {
     loop {
         let line = next_text_line(client, what);
@@ -437,6 +445,7 @@ fn next_text_change(client: &TestClient, what: &str) -> String {
 }
 
 /// IME の、次の activate か deactivate の行。
+#[track_caller]
 fn next_activation(ime: &TestClient, what: &str) -> String {
     loop {
         let line = ime.next_line(what);
@@ -447,6 +456,7 @@ fn next_activation(ime: &TestClient, what: &str) -> String {
 }
 
 /// IME が、activate を受けて done で効かせるまで待つ(deactivate が先に届くことがある)。
+#[track_caller]
 fn wait_for_activate(ime: &TestClient, what: &str) {
     while next_activation(ime, what) != "ime: activate" {}
     ime.wait_for_line("ime: done");
@@ -455,11 +465,13 @@ fn wait_for_activate(ime: &TestClient, what: &str) {
 /// テスト用の IME をつなぎ、フォーカスのある text-input のウィンドウで activate になるまで待つ(ウィンドウが
 /// 先にあると、activate は ready より先に届くことがある。activate が届いたときには、IME は virtual-keyboard の
 /// keymap を送り終えている)。
+#[track_caller]
 fn connect_ime_to_window(seinas: &Compositor) -> TestClient {
     connect_ime_to_window_with(seinas, &[])
 }
 
 /// [`connect_ime_to_window`] と同じだが、IME に引数 `args` を付ける。
+#[track_caller]
 fn connect_ime_to_window_with(seinas: &Compositor, args: &[&str]) -> TestClient {
     let mut all = vec!["ime"];
     all.extend(args);
@@ -469,6 +481,7 @@ fn connect_ime_to_window_with(seinas: &Compositor, args: &[&str]) -> TestClient 
 }
 
 /// text-input を使うウィンドウを出し、描かれるまで待つ。
+#[track_caller]
 fn open_text_window(seinas: &Compositor, title: &str) -> TestClient {
     let window = seinas.connect_test_client(&["window", "--text-input", "--title", title]);
     window.wait_for_line("window: drawn");
@@ -588,6 +601,7 @@ const ORANGE: [u8; 3] = [0xff, 0x80, 0x00];
 const PURPLE: [u8; 3] = [0x80, 0x00, 0xff];
 
 /// text-input を使うウィンドウを、引数 `args` を足して出し、描かれるまで待つ。
+#[track_caller]
 fn open_text_window_with(seinas: &Compositor, args: &[&str]) -> TestClient {
     let mut all = vec!["window", "--text-input"];
     all.extend(args);
@@ -692,6 +706,7 @@ fn lift_release_key(seinas: &mut Compositor) {
 }
 
 /// ウィンドウの、`last` までの text-input の行(`last` を含む)。
+#[track_caller]
 fn text_lines_until(window: &TestClient, last: &str) -> Vec<String> {
     let mut lines = Vec::new();
     loop {
@@ -713,6 +728,7 @@ fn text_lines_until(window: &TestClient, last: &str) -> Vec<String> {
 }
 
 /// `window: keyboard enter keys …` の行のキーの番号(順は問わない)。
+#[track_caller]
 fn enter_keys(line: &str) -> Vec<u32> {
     let mut keys: Vec<u32> = line
         .strip_prefix("window: keyboard enter")
@@ -728,6 +744,7 @@ fn enter_keys(line: &str) -> Vec<u32> {
 }
 
 /// IME が去った後に、ウィンドウへ送り直される leave と enter を待ち、enter のキーを返す。
+#[track_caller]
 fn next_reentered_keys(window: &TestClient) -> Vec<u32> {
     while next_key_line(window, "the keyboard leave") != "window: keyboard leave" {}
     enter_keys(&next_key_line(window, "the keyboard enter"))
@@ -1171,6 +1188,7 @@ fn a_second_release_before_the_cleanup_says_so() {
 }
 
 /// IME に `lines` を送り、sync で、コンポジタが処理し終えるまで待つ。
+#[track_caller]
 fn ime_lines(ime: &mut TestClient, lines: &[&str]) {
     for line in lines {
         ime.send_line(line);
@@ -1217,6 +1235,7 @@ fn virtual_keyboards_of_one_generation_work_in_any_order() {
 
 /// 前の世代の virtual-keyboard A(要求を送らない)と、同じ接続の次の世代の B を作る。A と B のどちらの要求か
 /// 見分けられない形で、B の最初の要求を待つところまで進める。
+#[track_caller]
 fn two_generations(seinas: &Compositor) -> TestClient {
     let mut ime = connect_ime(seinas, &[]);
     // A を前の世代で作り(要求は送らない)、IME を去らせてから、同じ接続で次の世代を受け入れ、B を作る。
@@ -1232,6 +1251,7 @@ fn two_generations(seinas: &Compositor) -> TestClient {
 /// B の最初の要求 `line` を送り、見分けられないので、認めずに IME の接続を unauthorized のエラーで切ったことを
 /// 確かめる(つなぎ直しを求める)。切られた後に書く要求があると、IME がエラーを読む前に、切られた接続への書き込み
 /// (EPIPE)で終わることがあるので、要求は 1 つだけにする。
+#[track_caller]
 fn refused_as_ambiguous(seinas: &Compositor, ime: &mut TestClient, line: &str) {
     ime.send_line(line);
     let line = loop {
@@ -1459,6 +1479,7 @@ fn key_lines(window: &TestClient, duration: std::time::Duration) -> Vec<String> 
 }
 
 /// 次に届く「離した」か leave の行(どちらが先かを見る)。
+#[track_caller]
 fn next_release_or_leave(window: &TestClient, what: &str) -> String {
     loop {
         let line = window.next_line(what);
@@ -1763,6 +1784,7 @@ fn press_and_lift_release_key(seinas: &mut Compositor) {
 }
 
 /// ウィンドウの、次の `count` 個のキーの行(keyboard の enter・leave は除く)。
+#[track_caller]
 fn key_events(window: &TestClient, count: usize) -> Vec<String> {
     (0..count)
         .map(|_| loop {
@@ -1910,6 +1932,7 @@ fn alt_tab(seinas: &mut Compositor) {
 }
 
 /// `hold` でためた応答を送り、IME が送り終えるまで待つ。
+#[track_caller]
 fn send_held(ime: &mut TestClient) {
     ime.send_line("send");
     while !ime
@@ -1919,6 +1942,7 @@ fn send_held(ime: &mut TestClient) {
 }
 
 /// IME の標準入力の行 `line` を処理させ、その要求をコンポジタが処理し終えるまで待つ。
+#[track_caller]
 fn ime_request(ime: &mut TestClient, line: &str) {
     ime.send_line(line);
     ime.send_line("sync");
@@ -1926,6 +1950,7 @@ fn ime_request(ime: &mut TestClient, line: &str) {
 }
 
 /// ウィンドウに、500 ms の間に、変換中の文字か確定した文字が届かないことを確かめる。
+#[track_caller]
 fn no_text_arrives(window: &TestClient) {
     let lines = window.lines_within(std::time::Duration::from_millis(500));
     assert!(
@@ -2133,6 +2158,7 @@ fn a_destroyed_input_method_leaves_no_preedit_in_the_window() {
 }
 
 /// IME の、`prefix` で始まる次の行。ほかの行は読み飛ばす。
+#[track_caller]
 fn next_ime_line(ime: &TestClient, prefix: &str) -> String {
     loop {
         let line = ime.next_line(prefix);

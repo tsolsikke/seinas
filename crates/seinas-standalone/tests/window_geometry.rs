@@ -12,6 +12,7 @@ mod common;
 
 use common::{bar_color, Compositor, TestClient, ACTIVE_BAR, AROUND, BACKGROUND, BAR};
 
+#[track_caller]
 fn connect(seinas: &Compositor, args: &[&str]) -> TestClient {
     let client = seinas.connect_test_client(&[&["window"], args].concat());
     client.wait_for_line("window: drawn");
@@ -19,6 +20,7 @@ fn connect(seinas: &Compositor, args: &[&str]) -> TestClient {
 }
 
 /// 届いた行のうち、`prefix` で始まる最初の行。ほかの行は読み飛ばす。
+#[track_caller]
 fn next_line_starting(client: &TestClient, prefix: &str) -> String {
     loop {
         let line = client.next_line(prefix);
@@ -29,12 +31,14 @@ fn next_line_starting(client: &TestClient, prefix: &str) -> String {
 }
 
 /// コンポジタが、ほかのクライアントの頼みに答えるか(答えなければ、待ちの上限で落ちる)。
+#[track_caller]
 fn answers(client: &mut TestClient) {
     client.send_line("sync");
     client.wait_for_line("window: synced");
 }
 
 /// コンポジタの、いま使っている物理メモリー(/proc の VmRSS。KiB)。
+#[track_caller]
 fn resident_kib(seinas: &Compositor) -> u64 {
     let status = std::fs::read_to_string(format!("/proc/{}/status", seinas.process.0.id()))
         .expect("the compositor's status");

@@ -45,6 +45,7 @@ fn shows_mark(shot: &Shot) -> bool {
 }
 
 /// 次の configure の行(`WxH [状態]`)。状態は名前の順に並べ直す。ほかの行は読み飛ばす。
+#[track_caller]
 fn next_configure(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -63,6 +64,7 @@ fn next_configure(client: &TestClient, what: &str) -> String {
 
 /// 一覧(`test-client toplevels`)で、ウィンドウ 1 の状態が `state`(名前の順にコンマで並べたもの)になるまで
 /// 待つ。状態の並ぶ順は問わない。
+#[track_caller]
 fn wait_for_state(list: &TestClient, state: &str) {
     loop {
         let line = list.next_line(state);
@@ -79,6 +81,7 @@ fn wait_for_state(list: &TestClient, state: &str) {
 }
 
 /// キーボードのイベントの、次の行。ほかの行は読み飛ばす。
+#[track_caller]
 fn next_keyboard_line(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -93,6 +96,7 @@ fn next_keyboard_line(client: &TestClient, what: &str) -> String {
 
 /// キーボードのフォーカスが、操作の間ずっと動かなかったこと。キーを 1 つ送って、その前に leave も enter も
 /// 届いていないことを見る。
+#[track_caller]
 fn expect_the_focus_kept(seinas: &mut Compositor, window: &TestClient) {
     seinas.pointer("key 30 press");
     seinas.pointer("key 30 release");
@@ -102,7 +106,26 @@ fn expect_the_focus_kept(seinas: &mut Compositor, window: &TestClient) {
     );
 }
 
+/// それまでのテストの入力をコンポジタが処理し終えた後(`input_done`)、クライアントの sync までに、configure が
+/// 届いていないこと(大きさも状態も変わっていない)を確かめる。画面は、まだ前の絵のことがあるので見ない。
+#[track_caller]
+fn no_configure_after_the_input(seinas: &mut Compositor, window: &mut TestClient) {
+    seinas.input_done();
+    window.send_line("sync");
+    loop {
+        let line = window.next_line("window: synced");
+        assert!(
+            !line.starts_with("window: configure "),
+            "a configure came after the input: {line}"
+        );
+        if line == "window: synced" {
+            return;
+        }
+    }
+}
+
 /// 一覧のシェルの部品をつないだ構成で、キーボードを使うウィンドウを出す(最初のフォーカスまで読む)。
+#[track_caller]
 fn start(name: &str, args: &[&str]) -> (Compositor, TestClient, TestClient) {
     let seinas = Compositor::start_with_input(name);
     let list = seinas.connect_shell_client(&["toplevels"]);
@@ -164,10 +187,9 @@ fn releasing_before_the_slack_keeps_a_maximized_window() {
     seinas.pointer("press");
     seinas.pointer("motion 47 10");
     seinas.pointer("release");
-    // 少し時間を空けて、ダブルクリックにしない。その後の、処理が済んだことを sync で確かめる。
+    // 少し時間を空けて、ダブルクリックにしない。その後、入力が済んでも configure が来ない(最大化したまま)。
     std::thread::sleep(std::time::Duration::from_millis(600));
-    window.send_line("sync");
-    window.wait_for_line("window: synced");
+    no_configure_after_the_input(&mut seinas, &mut window);
     seinas.wait_for_screen("still maximized", shows_maximized);
     // ダブルクリックは、今までどおり元に戻す。
     seinas.pointer("press");
@@ -229,9 +251,8 @@ fn a_window_of_a_fixed_size_is_not_maximized_at_the_top() {
     });
     seinas.pointer("motion 100 0");
     seinas.pointer("release");
-    window.send_line("sync");
-    window.wait_for_line("window: synced");
-    // 上の端へ動いただけで、予告も最大化も無い。
+    // 上の端へ動いただけで、予告も最大化も無い(入力が済んでも configure が来ない)。
+    no_configure_after_the_input(&mut seinas, &mut window);
     let shot = seinas.wait_for_shot("the window at the top", |shot| {
         shows_window(shot, (0, 0), (WINDOW_WIDTH, WINDOW_HEIGHT))
     });
@@ -240,6 +261,7 @@ fn a_window_of_a_fixed_size_is_not_maximized_at_the_top() {
 }
 
 /// コンテンツを押して、クライアントが move を頼み終えるまで待つ(`--move-on-press` のウィンドウ)。
+#[track_caller]
 fn press_and_wait_for_the_move(seinas: &mut Compositor, window: &mut TestClient, x: u32, y: u32) {
     seinas.pointer(&format!("motion {x} {y}"));
     seinas.pointer("press");
@@ -264,8 +286,7 @@ fn a_client_move_restores_a_maximized_window_after_the_slack() {
     // 最大化したまま。
     press_and_wait_for_the_move(&mut seinas, &mut window, 100, 100);
     seinas.pointer("motion 105 100");
-    window.send_line("sync");
-    window.wait_for_line("window: synced");
+    no_configure_after_the_input(&mut seinas, &mut window);
     seinas.wait_for_screen("still maximized", shows_maximized);
     // 10 ピクセル動かすと、元の大きさ(200x150)に戻る。横は、元の幅の 100 / 640 の所(31)にポインターが来るので、
     // 外枠の左上は x 79。縦は、押した点の外枠の上からの高さ(100)のままなので、y 0。そのまま動かすと、ついてくる。

@@ -33,6 +33,7 @@ const BLUE: [u8; 3] = [0x20, 0x40, 0xd0];
 const WINDOW_WIDTH: usize = 200;
 
 /// キーボードのイベントの、次の行。ほかの行(configure、keymap など)は読み飛ばす。
+#[track_caller]
 fn next_keyboard_line(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -46,6 +47,7 @@ fn next_keyboard_line(client: &TestClient, what: &str) -> String {
 }
 
 /// キーボードのイベントが、この順に届くこと。
+#[track_caller]
 fn expect_keyboard(client: &TestClient, lines: &[&str]) {
     for line in lines {
         assert_eq!(next_keyboard_line(client, line), format!("window: {line}"));
@@ -58,6 +60,7 @@ const ENTER: [&str; 2] = ["keyboard enter", "modifiers 0 0 0 0"];
 const ALT_PRESSED: [&str; 2] = ["key 56 pressed", "modifiers 8 0 0 0"];
 const ALT_RELEASED: [&str; 2] = ["key 56 released", "modifiers 0 0 0 0"];
 
+#[track_caller]
 fn open_window(seinas: &Compositor, title: &str, color: &str) -> TestClient {
     let window =
         seinas.connect_test_client(&["window", "--keyboard", "--title", title, "--color", color]);
@@ -67,6 +70,7 @@ fn open_window(seinas: &Compositor, title: &str, color: &str) -> TestClient {
 
 /// a(赤)、b(緑)、c(青)を出す。c が activated で、フォーカスもある。それぞれの、最初のフォーカスと、
 /// 次のウィンドウが出てフォーカスが外れたことは、読んでおく。
+#[track_caller]
 fn three_windows(seinas: &Compositor) -> [TestClient; 3] {
     let a = open_window(seinas, "a", "d02020");
     expect_keyboard(&a, &ENTER);
@@ -96,6 +100,7 @@ fn tap(seinas: &mut Compositor, code: u32) {
 }
 
 /// いちばん手前に `color` のウィンドウが見えるまで待つ。
+#[track_caller]
 fn wait_for_front(seinas: &Compositor, what: &str, color: [u8; 3]) {
     seinas.wait_for_screen(what, |shot| shot.pixel(OVERLAP.0, OVERLAP.1) == color);
 }

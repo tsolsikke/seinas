@@ -15,6 +15,7 @@ mod common;
 use common::{Compositor, TestClient};
 
 /// キーボードのイベントの、次の行。ほかの行(configure、keymap など)は読み飛ばす。
+#[track_caller]
 fn next_keyboard_line(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -28,6 +29,7 @@ fn next_keyboard_line(client: &TestClient, what: &str) -> String {
 }
 
 /// フォーカスが来たこと(enter と、そのときの修飾キー)。
+#[track_caller]
 fn expect_enter(client: &TestClient, what: &str) {
     assert_eq!(next_keyboard_line(client, what), "window: keyboard enter");
     assert_eq!(
@@ -37,6 +39,7 @@ fn expect_enter(client: &TestClient, what: &str) {
 }
 
 /// キーボードを使うウィンドウを出し、描かれるまで待つ。
+#[track_caller]
 fn open_window(seinas: &Compositor, title: &str) -> TestClient {
     let window = seinas.connect_test_client(&["window", "--keyboard", "--title", title]);
     window.wait_for_line("window: drawn");
@@ -195,6 +198,7 @@ fn keys_without_a_window_go_nowhere() {
 }
 
 /// キーボードのイベントが、この順に届くこと。
+#[track_caller]
 fn expect_keyboard(client: &TestClient, lines: &[&str]) {
     for line in lines {
         assert_eq!(next_keyboard_line(client, line), format!("window: {line}"));

@@ -26,6 +26,7 @@ const F6: u32 = 64;
 const F7: u32 = 65;
 
 /// キーボードの、次の行(キー、enter、leave)。修飾キーの状態と keymap の行は読み飛ばす。
+#[track_caller]
 fn next_key_line(client: &TestClient, what: &str) -> String {
     loop {
         let line = client.next_line(what);
@@ -36,6 +37,7 @@ fn next_key_line(client: &TestClient, what: &str) -> String {
 }
 
 /// キーボードを使うウィンドウ a、b、c を `connect` で出す。c にフォーカスがあり、a・b の leave まで読んである。
+#[track_caller]
 fn three_windows(connect: impl Fn(&str) -> TestClient) -> [TestClient; 3] {
     let open = |title: &str| {
         let window = connect(title);
@@ -62,6 +64,7 @@ fn switch_twice(seinas: &mut Compositor, modifier: u32, key: u32) {
 }
 
 /// c から 2 つ進んで、a にフォーカスが移ったこと(c には修飾キーを押したことと leave、a には enter が届く)。
+#[track_caller]
 fn expect_switched_to_a(a: &TestClient, c: &TestClient, modifier: u32) {
     assert_eq!(
         next_key_line(c, "the modifier"),
