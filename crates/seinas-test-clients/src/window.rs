@@ -38,6 +38,11 @@
 //! - `--show-text`: text-input で確定した文字と変換中の文字を、コンテンツに描く(`--text-input` も付けたことになる。
 //!   スクリーンショットのため)。カーソルの矩形は、変換中の文字の終わりに合わせて送る。
 //! - `--cursor X,Y,W,H`: text-input で送るカーソルの矩形(コンテンツの左上が原点。既定は 10,20,2,16)。
+//! - `--content-type PURPOSE[,HINT…]`: text-input で送る入力の種類(set_content_type)。有効にするたびに送る。
+//!   PURPOSE は名前(normal・alpha・digits・number・phone・url・email・name・password・pin・date・time・
+//!   datetime・terminal)か数、HINT は名前(completion・spellcheck・auto-capitalization・lowercase・uppercase・
+//!   titlecase・hidden-text・sensitive-data・latin・multiline)か数で、HINT は足し合わせる。例:
+//!   `--content-type password,hidden-text,sensitive-data`(パスワードの欄)。
 //! - `--data-device`: wl_data_device_manager の data device を使う(`--pointer` と `--keyboard` も付けたことになる)。
 //!   標準入力の `copy TEXT` で TEXT をコピーし(直前の入力の serial で set_selection)、`paste` で今の selection を
 //!   貼り付け、`drag TEXT` で TEXT のドラッグ&ドロップを始める(ボタンを押している間に、直前の押下の serial で
@@ -61,7 +66,9 @@
 //! 応じたら commit して、`window: decoration committed` を書く。`cursor X Y W H` の行は、text-input の
 //! カーソルの矩形を変えて commit する。`geometry X Y W H` の行は、ウィンドウの幾何を
 //! (xdg_surface.set_window_geometry)そのまま送って commit する(大きすぎる値や 0 以下の値も、確かめずに送る)。`text-input disable`・`text-input enable` の行は、text-input を無効・有効にして
-//! commit する(有効にするときは、カーソルの矩形も送る)。`pong` の行は、`--ignore-ping` で
+//! commit する(有効にするときは、カーソルの矩形と、`--content-type` か `content-type` の行で決めた入力の種類も送る)。
+//! `content-type PURPOSE[,HINT…]` の行は、入力の種類を変えて(set_content_type)commit し、
+//! `window: content-type HINT PURPOSE`(数)を書く(書き方は `--content-type` と同じ)。`pong` の行は、`--ignore-ping` で
 //! 返していない ping に pong を返し、`window: ponged` を書く。`sync` の行が届くと、それまでの
 //! 頼みをコンポジタが処理し終えたときに `window: synced` を書く。
 //!
@@ -117,6 +124,8 @@ struct Options {
     resize_on_press: Option<u32>,
     text_input: bool,
     cursor: [i32; 4],
+    /// text-input で送る入力の種類(hint、purpose)。
+    content_type: Option<(u32, u32)>,
     show_text: bool,
     data_device: bool,
     accept_drop: bool,
@@ -196,6 +205,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
                     .try_into()
                     .map_err(|_| format!("--cursor needs X,Y,W,H: {text}"))?;
             }
+            "--content-type" => options.content_type = Some(parse_content_type(&value()?)?),
             "--move-on-press" => (options.pointer, options.move_on_press) = (true, true),
             "--data-device" => {
                 (options.pointer, options.keyboard, options.data_device) = (true, true, true)
@@ -320,7 +330,13 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     return Err(format!("protocol error: {error}"));
                 }
                 if Some(event.object) == text_input {
-                    text_input_event(&mut wire, &event, options.cursor, &mut text_state)?;
+                    text_input_event(
+                        &mut wire,
+                        &event,
+                        options.cursor,
+                        options.content_type,
+                        &mut text_state,
+                    )?;
                     if let Some(view) = &mut view {
                         if view.event(&event) {
                             // done で変わった文字を再描画し、カーソルの矩形を送り直す。
@@ -414,8 +430,17 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 wire.send(&crate::message(id, opcode, &[]))?;
                 if opcode == 1 {
                     send_cursor(&mut wire, id, options.cursor)?;
+                    send_content_type(&mut wire, id, options.content_type)?;
                 }
                 wire.send(&crate::message(id, 7, &[]))?;
+            }
+            if let (Some(id), Some(rest)) = (text_input, command.strip_prefix("content-type ")) {
+                // 入力の種類を変えて、commit する(有効にし直すときも、これを送る)。
+                let (hint, purpose) = parse_content_type(rest)?;
+                options.content_type = Some((hint, purpose));
+                send_content_type(&mut wire, id, options.content_type)?;
+                wire.send(&crate::message(id, 7, &[]))?;
+                say(&format!("content-type {hint} {purpose}"));
             }
             if let (Some(id), Some(rest)) = (text_input, command.strip_prefix("cursor ")) {
                 let numbers: Vec<i32> = rest
@@ -510,6 +535,65 @@ fn send_cursor(wire: &mut Wire, text_input: u32, cursor: [i32; 4]) -> Result<(),
     wire.send(&crate::message(text_input, 6, &body))
 }
 
+/// 入力の種類(hint、purpose)があれば、zwp_text_input_v3.set_content_type(5)で送る。
+fn send_content_type(
+    wire: &mut Wire,
+    text_input: u32,
+    content_type: Option<(u32, u32)>,
+) -> Result<(), String> {
+    let Some((hint, purpose)) = content_type else {
+        return Ok(());
+    };
+    wire.send(&crate::message(
+        text_input,
+        5,
+        &[hint.to_le_bytes(), purpose.to_le_bytes()].concat(),
+    ))
+}
+
+/// 入力の種類の指定(`PURPOSE[,HINT…]`。区切りはカンマか空白)を読み、(hint、purpose)にする。名前は
+/// text-input-v3 の content_purpose と content_hint の値の名前(`_` は `-` にする)。数も受ける。
+pub(crate) fn parse_content_type(text: &str) -> Result<(u32, u32), String> {
+    const PURPOSES: [&str; 14] = [
+        "normal", "alpha", "digits", "number", "phone", "url", "email", "name", "password", "pin",
+        "date", "time", "datetime", "terminal",
+    ];
+    const HINTS: [(&str, u32); 10] = [
+        ("completion", 0x1),
+        ("spellcheck", 0x2),
+        ("auto-capitalization", 0x4),
+        ("lowercase", 0x8),
+        ("uppercase", 0x10),
+        ("titlecase", 0x20),
+        ("hidden-text", 0x40),
+        ("sensitive-data", 0x80),
+        ("latin", 0x100),
+        ("multiline", 0x200),
+    ];
+    let number = |word: &str| match word.strip_prefix("0x") {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => word.parse().ok(),
+    };
+    let mut words = text.split([',', ' ']).filter(|word| !word.is_empty());
+    let first = words.next().ok_or("content-type needs PURPOSE[,HINT…]")?;
+    let purpose = PURPOSES
+        .iter()
+        .position(|name| *name == first)
+        .map(|i| i as u32)
+        .or_else(|| number(first))
+        .ok_or_else(|| format!("unknown content purpose {first:?}"))?;
+    let mut hint = 0;
+    for word in words {
+        hint |= HINTS
+            .iter()
+            .find(|(name, _)| *name == word)
+            .map(|(_, value)| *value)
+            .or_else(|| number(word))
+            .ok_or_else(|| format!("unknown content hint {word:?}"))?;
+    }
+    Ok((hint, purpose))
+}
+
 /// 文字列の引数(null なら None)と、その次の位置。
 fn string_at(event: &Event, at: usize) -> Option<(Option<String>, usize)> {
     let length = event.u32_at(at)? as usize;
@@ -536,6 +620,7 @@ fn text_input_event(
     wire: &mut Wire,
     event: &Event,
     cursor: [i32; 4],
+    content_type: Option<(u32, u32)>,
     text: &mut TextState,
 ) -> Result<(), String> {
     match event.opcode {
@@ -553,9 +638,10 @@ fn text_input_event(
     match event.opcode {
         0 => {
             say("text-input enter");
-            // enable → set_cursor_rectangle → commit
+            // enable → set_cursor_rectangle →(set_content_type)→ commit
             wire.send(&crate::message(event.object, 1, &[]))?;
             send_cursor(wire, event.object, cursor)?;
+            send_content_type(wire, event.object, content_type)?;
             wire.send(&crate::message(event.object, 7, &[]))?;
         }
         1 => {
@@ -695,5 +781,24 @@ impl TextView {
             );
         }
         (pixels, [x + drawn, PREEDIT_TOP, 2, TEXT_LINE])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_content_type;
+
+    #[test]
+    fn a_content_type_is_read_from_names_and_numbers() {
+        assert_eq!(parse_content_type("normal"), Ok((0, 0)));
+        assert_eq!(
+            parse_content_type("password,hidden-text,sensitive-data"),
+            Ok((0xc0, 8))
+        );
+        assert_eq!(parse_content_type("pin 0x80"), Ok((0x80, 9)));
+        assert_eq!(parse_content_type("13,512"), Ok((0x200, 13)));
+        assert!(parse_content_type("").is_err());
+        assert!(parse_content_type("secret").is_err());
+        assert!(parse_content_type("password,bold").is_err());
     }
 }

@@ -1850,8 +1850,12 @@ fn the_activation_follows_the_application_enabling_and_disabling_the_text_input(
     window.send_line("text-input disable");
     assert_eq!(next_activation(&ime, "deactivate"), "ime: deactivate");
     ime.wait_for_line("ime: done");
-    // 無効の間のキーは、変換されずにアプリへ戻る。
+    // 無効の間のキーも、IME の grab に届き(ime: key)、変換されずにアプリへ戻る。
     tap(&mut seinas, KEY_A);
+    assert_eq!(
+        next_ime_key(&ime, "a to the IME while disabled"),
+        "ime: key 30 pressed"
+    );
     assert_eq!(next_key_line(&window, "a"), "window: key 30 pressed");
     // アプリが有効にし直して commit すると、IME に activate と done が届き、また変換する。
     window.send_line("text-input enable");
@@ -2126,4 +2130,80 @@ fn a_destroyed_input_method_leaves_no_preedit_in_the_window() {
     // 次のキーは、直接ウィンドウへ届く(その前に、wl_keyboard の leave と enter の送り直しが届く)。
     tap(&mut seinas, KEY_X);
     while next_key_line(&window, "x") != "window: key 45 pressed" {}
+}
+
+/// IME の、`prefix` で始まる次の行。ほかの行は読み飛ばす。
+fn next_ime_line(ime: &TestClient, prefix: &str) -> String {
+    loop {
+        let line = ime.next_line(prefix);
+        if line.starts_with(prefix) {
+            return line;
+        }
+    }
+}
+
+/// アプリが決めた入力の種類(content_type)が、IME に届く。有効にしたときと、途中で変えたとき。パスワードの欄は、
+/// purpose が password(8)、hint が hidden-text(0x40)と sensitive-data(0x80)で 192。
+#[test]
+fn the_content_type_set_by_the_application_reaches_the_ime() {
+    let seinas = Compositor::start_with_input("ct");
+    let ime = connect_ime(&seinas, &[]);
+    let mut window = open_text_window_with(
+        &seinas,
+        &["--content-type", "password,hidden-text,sensitive-data"],
+    );
+    assert_eq!(
+        next_ime_line(&ime, "ime: content-type "),
+        "ime: content-type 192 8"
+    );
+    window.send_line("content-type normal");
+    window.wait_for_line("window: content-type 0 0");
+    assert_eq!(
+        next_ime_line(&ime, "ime: content-type "),
+        "ime: content-type 0 0"
+    );
+    window.send_line("content-type pin 0x80");
+    assert_eq!(
+        next_ime_line(&ime, "ime: content-type "),
+        "ime: content-type 128 9"
+    );
+}
+
+/// IME が確定してから、そのキーを戻すとき(Kieli の、変換中の文字があるときにほかのキーが来た形)、アプリには、
+/// text-input の確定と done が、キーより先に届く(アプリは、確定を適用してからキーを受ける)。
+#[test]
+fn a_commit_and_its_done_reach_the_application_before_the_key_that_followed() {
+    let mut seinas = Compositor::start_with_input("cb");
+    let window = open_text_window(&seinas, "ウィンドウ");
+    let ime = connect_ime_to_window_with(&seinas, &["--commit-before-other-keys"]);
+    assert_eq!(next_text_line(&window, "enter"), "window: text-input enter");
+    tap(&mut seinas, KEY_A);
+    assert_eq!(next_text_change(&window, "あ"), "window: preedit あ");
+    window.wait_for_line("window: text-input done");
+    tap(&mut seinas, KEY_X);
+    ime.wait_for_line("ime: commit あ");
+    let mut lines = Vec::new();
+    loop {
+        let line = window.next_line("the key after the commit");
+        let last = line == "window: key 45 pressed";
+        if line.starts_with("window: commit ")
+            || line == "window: text-input done"
+            || line.starts_with("window: applied ")
+            || line.starts_with("window: key ")
+        {
+            lines.push(line);
+        }
+        if last {
+            break;
+        }
+    }
+    assert_eq!(
+        lines,
+        [
+            "window: commit あ",
+            "window: text-input done",
+            "window: applied commit あ",
+            "window: key 45 pressed",
+        ]
+    );
 }

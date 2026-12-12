@@ -17,6 +17,8 @@
 //! - `--virtual-keyboard-only`: get_input_method を頼まずに virtual-keyboard を作る(認可の無いクライアントのまね)。
 //! - `--no-builtin-keymap`: built-in の virtual-keyboard に keymap を送らない(seat に keymap がまだ無いときの確かめ)。
 //!   断られたら `ime: protocol error …` を書いて終わる。
+//! - `--commit-before-other-keys`: 変換中の文字があるときに、かなにならないキー(Enter と Backspace のほか)が来たら、
+//!   先に確定してから(commit_string → commit)、そのキーを virtual-keyboard で戻す(Kieli の、確定してからキーを渡す形)。
 //! - `--swallow KEY`: evdev の番号 KEY のキーを、文字を出さずに使う(押下も解放も、何も返さない。半角/全角の
 //!   ように、IME の状態だけを変えるキーのまね)。何度でも付けられる。
 //!
@@ -37,6 +39,7 @@
 //! - `ime: ready`: grab を取り、virtual-keyboard の keymap を送り終えた。
 //! - `ime: unavailable`: コンポジタに断られた(このときは、これを書いて終わる)。
 //! - `ime: activate`、`ime: deactivate`、`ime: done`: input-method のイベントが届いた。
+//! - `ime: content-type HINT PURPOSE`: アプリが決めた入力の種類(content_type)が届いた(数)。
 //! - `ime: key 30 pressed`(または `released`): grab でキーが届いた。
 //! - `ime: preedit あい`、`ime: commit あい`: 送った変換中の文字と、確定した文字。
 //! - `ime: released`、`ime: synced`、`ime: holding`、`ime: sent N`: 標準入力の行を処理した(N は送った要求の数)。
@@ -87,6 +90,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut virtual_keyboard_only = false;
     // built-in の virtual-keyboard に keymap を送らない(seat に keymap がまだ無いときの確かめ)。
     let mut no_builtin_keymap = false;
+    // 変換中の文字があるときに、かなにならないキーが来たら、先に確定してから、そのキーを戻す。
+    let mut commit_before_other_keys = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -100,6 +105,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             "--popup-text" => popup_text = true,
             "--virtual-keyboard-only" => virtual_keyboard_only = true,
             "--no-builtin-keymap" => no_builtin_keymap = true,
+            "--commit-before-other-keys" => commit_before_other_keys = true,
             "--popup" => {
                 let size = args.next().ok_or("--popup needs WxH")?;
                 popup_size = Some(crate::layer::parse_size(size)?);
@@ -221,6 +227,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                         pending_active = false;
                         say("deactivate");
                     }
+                    // content_type(hint、purpose)
+                    4 => say(&format!(
+                        "content-type {} {}",
+                        event.u32_at(0).unwrap_or(0),
+                        event.u32_at(4).unwrap_or(0)
+                    )),
                     5 => {
                         serial += 1;
                         if active && !pending_active {
@@ -328,6 +340,24 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                             }
                             used.insert(key);
                             continue;
+                        }
+                        if commit_before_other_keys && !preedit.is_empty() {
+                            // 先に確定して(commit_string → commit)、その後で、このキーを戻す(下)。
+                            out(
+                                &mut wire,
+                                &mut held,
+                                message(input_method, 0, &string(&preedit)),
+                            )?;
+                            out(
+                                &mut wire,
+                                &mut held,
+                                message(input_method, 3, &serial.to_le_bytes()),
+                            )?;
+                            say(&format!("commit {preedit}"));
+                            preedit.clear();
+                            if let Some(view) = &mut popup_view {
+                                view.show(&mut wire, &preedit)?;
+                            }
                         }
                     }
                     // zwp_virtual_keyboard_v1.key(時刻、キー、状態)

@@ -82,6 +82,27 @@ IME が去った後(接続断でも緊急解除でも)は、次の順に届き�
 
 - IME の commit_string・preedit・delete_surrounding_text は、IME の commit で、フォーカスのあるクライアントの、有効な text-input へまとめて渡します(text-input の done)。Smithay 0.7.0 の部品のままです。
 - アプリが送る、有効・無効、周りの文字、カーソルの矩形、入力の種類は、アプリの commit で IME へ渡します(IME の done)。
+- 知られている制限:アプリが入力欄を有効にした後で IME がつながると、IME には activate と done が届きますが、入力の種類(content_type)は、アプリが次に入力の種類を送って commit するまで届きません。input-method-v2 の activate の決まり(「text input が対応していれば、次の done の前に content_type が続く」)とは食い違います。Smithay 0.7.0 の部品の振る舞いです(2026-12-13 に、テスト用のアプリと IME で確かめた。直していない)。
+- IME が確定してから、そのキーを virtual-keyboard で戻すと(Kieli の、変換中の文字があるときにほかのキーが来た形)、アプリには、text-input の commit_string と done が、そのキーの `wl_keyboard.key` より先に届きます。IME の要求は届いた順に処理し、確定は IME の commit の時点でアプリへ送るためです(下の「確定とキーの順の記録」)。
+
+### 確定とキーの順の記録(WAYLAND_DEBUG)
+
+2026-12-13 に、`a_commit_and_its_done_reach_the_application_before_the_key_that_followed` と同じ場面(テスト用の IME の `--commit-before-other-keys`。「あ」を変換中に x を押す)で、コンポジタを `WAYLAND_DEBUG=server` で動かして取った記録です(v0.4.1 の後の main。x を押してから後の行。`->` はコンポジタが送ったもの、`<-` は受けたもの)。
+
+```text
+-> zwp_input_method_keyboard_grab_v2@9.key(1, 169, 45, 1)      x の押下が、IME の grab へ
+-> zwp_input_method_keyboard_grab_v2@9.key(1, 169, 45, 0)      x の解放が、IME の grab へ
+<- zwp_input_method_v2@7.commit_string, (Some("あ"))           IME が確定し
+<- zwp_input_method_v2@7.commit, (1)
+-> zwp_text_input_v3@18.commit_string(Some("あ"))              アプリへ確定と
+-> zwp_text_input_v3@18.done(1)                                done を送り
+<- zwp_virtual_keyboard_v1@8.key, (169, 45, 1)                 IME が x を戻すと
+-> wl_keyboard@16.key(10, 169, 45, 1)                          アプリへキーを送る
+<- zwp_virtual_keyboard_v1@8.key, (169, 45, 0)
+-> wl_keyboard@16.key(11, 169, 45, 0)
+```
+
+アプリ(テスト用のアプリ)に届いた順は `commit あ` → `text-input done` → `applied commit あ` → `key 45 pressed` で、Kieli が本物の Seinas v0.4.1 で確かめた C6 の順(`commit あ` → `text-input done` → `applied commit あ` → `key 30 pressed`。Kieli のリポジトリの `docs/records/2026-12-02-stage2-2-3-real-seinas.md`)と同じです。テスト用のアプリは libwayland を使わないので、WAYLAND_DEBUG はコンポジタの側(Seinas の wayland-backend。`WAYLAND_DEBUG=server` か `1`)で取ります。
 
 ## フォーカスが変わったとき
 
@@ -154,8 +175,10 @@ IME が 1 つつないでいる間は、2 つ目からの `get_input_method` を
 | `modifiers_set_by_a_virtual_keyboard_are_restored_when_it_breaks` | キーを押さずに modifiers だけを渡した virtual-keyboard が壊れると、modifiers が物理のキーボードの状態に戻る |
 | `the_release_key_goes_to_the_window_without_the_ime_socket` | `--no-ime-socket` の構成では、Alt+Shift+F12 の押下と解放が、全部ウィンドウへ届く(緊急解除のキーを予約しない) |
 | `the_release_key_is_reserved_while_no_ime_is_connected` | IME のためのソケットを開く構成では、IME がつながっていなくても F12 を渡さず(Alt と Shift は渡る)、続けて F12 だけを押せば届く |
-| `the_activation_follows_the_application_enabling_and_disabling_the_text_input` | アプリが text-input を無効にすると IME に deactivate と done が届き、無効の間のキーは変換されずにアプリへ戻り、有効にし直すと activate と done が届いて、また変換する(ADR 0004 の 4 の項目 1) |
+| `the_activation_follows_the_application_enabling_and_disabling_the_text_input` | アプリが text-input を無効にすると IME に deactivate と done が届き、無効の間のキーも IME の grab に届いてから、変換されずにアプリへ戻り、有効にし直すと activate と done が届いて、また変換する(ADR 0004 の 4 の項目 1) |
 | `the_preedit_is_updated_cleared_and_committed_in_order` | 変換中の文字の更新(あ・あい)、短くする(あ)、消す(空)、打ち直して確定(あ)が、送った順に、done ごとに届く(項目 2) |
+| `the_content_type_set_by_the_application_reaches_the_ime` | アプリが決めた入力の種類(パスワードの欄:purpose 8、hint 192)が、有効にしたときに IME に届き、途中で変えたもの(normal、pin)も届く |
+| `a_commit_and_its_done_reach_the_application_before_the_key_that_followed` | IME が確定してからキーを戻すとき、アプリには、text-input の確定と done が、そのキーより先に届く(上の「確定とキーの順の記録」) |
 | `an_answer_sent_before_a_focus_change_does_not_reach_the_new_window` | フォーカスを変える前にためた変換中の文字を、変えた後に送っても、新しいウィンドウに入らない(古い serial の commit を捨てる)。その後に新しく打った文字は届く(項目 3) |
 | `a_late_answer_without_a_focus_change_still_reaches_the_window` | フォーカスを変えなければ、ためて遅れて送った変換中の文字も、順に届く(done の数を数え違えて、正しい応答を捨てない) |
 | `an_answer_for_a_window_does_not_reach_it_after_the_focus_comes_back` | 二つ目への応答をためたまま、一つ目を経て二つ目へ戻してから送っても、二つ目に入らない。戻った後に新しく打った文字は届く(項目 3) |
@@ -199,6 +222,8 @@ WAYLAND_DISPLAY=seinas-0-ime target/debug/test-client ime
 - ほかのキーは、virtual-keyboard でアプリへ戻します。
 - 標準入力の `release` で grab を手放し、`quit` で接続を切って終わります。
 - `--popup WxH` を付けると、その大きさの候補ウィンドウを、紫(8000ff)の単色で出します。届いたカーソルの矩形を `ime: popup rectangle X Y W H` の行で書きます。
+- `--commit-before-other-keys` を付けると、変換中の文字があるときに、かなにならないキー(Enter と Backspace のほか)が来たら、先に確定してから(commit_string → commit)、そのキーを virtual-keyboard で戻します(Kieli の形のまね)。
+- アプリが決めた入力の種類が届くと、`ime: content-type HINT PURPOSE`(数)の行を書きます。
 - `--swallow KEY` を付けると、evdev の番号 KEY のキーを、文字を出さずに使います(押下も解放も、何も返さない。半角/全角のように、IME の状態だけを変えるキーのまね)。
 - 標準入力の `hold` で、キーを受けて送る要求(変換中の文字、確定、virtual-keyboard のキーと修飾キー)をためはじめ、`send` で、ためた順に送ります(遅れて届く返事のまね)。
 - 標準入力の `commit-string TEXT`・`delete-surrounding BEFORE AFTER` は、その要求だけを送り、commit は送りません(commit の前に切れる IME のまね)。`preedit-string TEXT` は変換中の文字の要求だけを送り、`commit` は、それまでに届いた done の数を serial にした commit だけを送ります(要求と commit の間に、フォーカスや入力欄が変わる場面のまね)。
@@ -213,7 +238,13 @@ WAYLAND_DISPLAY=seinas-0-ime target/debug/test-client ime
 WAYLAND_DISPLAY=seinas-0 target/debug/test-client window --text-input
 ```
 
-標準入力の `text-input disable`・`text-input enable` で、アプリの側から text-input を無効・有効にして commit します(有効にするときは、カーソルの矩形も送る)。
+標準入力の `text-input disable`・`text-input enable` で、アプリの側から text-input を無効・有効にして commit します(有効にするときは、カーソルの矩形と入力の種類も送る)。
+
+入力の種類(content_type)は、`--content-type PURPOSE[,HINT…]` で決め、有効にするたびに送ります。標準入力の `content-type PURPOSE[,HINT…]` の行は、入力の種類を変えて commit し、`window: content-type HINT PURPOSE`(数)を書きます。PURPOSE は名前(normal・alpha・digits・number・phone・url・email・name・password・pin・date・time・datetime・terminal)か数、HINT は名前(completion・spellcheck・auto-capitalization・lowercase・uppercase・titlecase・hidden-text・sensitive-data・latin・multiline)か数(`0x80` の形も受ける)で、HINT は足し合わせます。区切りは、カンマか空白です。
+
+```bash
+WAYLAND_DISPLAY=seinas-0 target/debug/test-client window --text-input --content-type password,hidden-text,sensitive-data
+```
 
 位置の決まり(`popup_location`)のユニットテストは、`cargo test -p seinas-frontend --lib ime_popup` です。
 
