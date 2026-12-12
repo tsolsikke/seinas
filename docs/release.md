@@ -24,6 +24,9 @@ ZeikOS の CI は pixman の musl 向けのライブラリを作れないので�
 
 ## 手順
 
+0. release するコミットを決めたら、push の前に、次の 2 つを確かめます(C2S2 の、CPU の少ない CI でだけ落ちたテストを受けて。道具にはせず、手で行う)。
+   - `git worktree add --detach <ディレクトリ> <コミット>` で、コミットだけを取り出した木を作り、その中で `tools/pre-push.sh`(full の段)を回します。手元の作業ツリーの、コミットしていないファイルに頼っていないことを確かめるためです。木は、終わったら `git worktree remove` で消します。
+   - 前の release から変えた所のテストのファイルを、`taskset -c 0,1` で CPU を 2 つに絞り、10 回ほど繰り返します(例:`for i in $(seq 10); do taskset -c 0,1 cargo test --locked -p seinas-standalone --test <ファイル>; done`。`tools/zeikos-lock.sh` で包む)。
 1. `main` を最新にして push し、作業ツリーに変更が無いことを確かめます(スクリプトも、作業ツリーと、HEAD が origin の `main` と同じことを確かめ、違えば止まります)。
 2. アセットを作ります。musl 向けの成果物(C のライブラリを含む)を消してから作り直すので、数分かかります。
 

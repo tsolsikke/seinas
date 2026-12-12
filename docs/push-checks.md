@@ -67,7 +67,7 @@ push の後は、CI を待って確かめます。
 tools/ci-wait.sh
 ```
 
-- HEAD の run を探して、終わるまで待ちます。成功したらジョブごとの結果を出し、落ちたら終わりの値 1 と、記録の見方(`gh run view <run> --log-failed`)を出します。
+- 引数が無ければ HEAD の、引数があればそのコミットの run を探して(`tools/ci-wait.sh 66104bd`、`tools/ci-wait.sh origin/main` など。手元に無いコミットは先に `git fetch`)、終わるまで待ちます。コミットを決めて push したとき(`git push origin <コミット>:main`)は、HEAD を動かさずに、そのコミットを渡せます。成功したらジョブごとの結果を出し、落ちたら終わりの値 1 と、記録の見方(`gh run view <run> --log-failed`)を出します。
 - 落ちたらすぐ直します。直せないときは revert して push し、CI が戻ったことを確かめてから報告します。
 
 ## git blame と言い換えのコミット
