@@ -2233,3 +2233,30 @@ fn a_commit_and_its_done_reach_the_application_before_the_key_that_followed() {
         ]
     );
 }
+
+/// 範囲外の値(purpose 99、protocol のどのバージョンにも無い hint のビット)を送るアプリがあっても、コンポジタは落ちない。IME には、
+/// 知っている値に丸めて届き(purpose は normal、hint は知っているビットだけ)、ほかのクライアントにも答える。
+/// 前は、Smithay の中の unwrap で panic して落ちた。
+#[test]
+fn unknown_content_type_values_do_not_stop_the_compositor() {
+    let seinas = Compositor::start_with_input("cu");
+    let ime = connect_ime(&seinas, &[]);
+    let mut other = seinas.connect_test_client(&["window"]);
+    other.wait_for_line("window: drawn");
+    for (spec, expected) in [
+        ("99", "ime: content-type 0 0"),
+        ("password,0x80000040", "ime: content-type 64 8"),
+        // 0x400 は、text-input-v3 のバージョン 2 の hint(on_screen_input_provided)なので、そのまま届く。
+        ("normal,0x400", "ime: content-type 1024 0"),
+    ] {
+        let window = open_text_window_with(&seinas, &["--content-type", spec]);
+        assert_eq!(
+            next_ime_line(&ime, "ime: content-type "),
+            expected,
+            "--content-type {spec}"
+        );
+        other.send_line("sync");
+        other.wait_for_line("window: synced");
+        drop(window);
+    }
+}
