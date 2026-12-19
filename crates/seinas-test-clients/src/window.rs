@@ -61,7 +61,9 @@
 //! child は、いちばん新しいポップアップを親にする(入れ子)。parent=self は、自分自身を親にする(コンポジタが
 //! 断るはずの頼み)。`popup-cycle` の行は、互いに親になる 2 つのポップアップを頼む(これも断られるはずの頼み)。色の既定は 8000ff(紫)。`popup-move N X Y TOKEN` の行は、
 //! ポップアップ N の anchor rect を (X, Y) へ変える(xdg_popup.reposition)。`popup-close N` の行は、ポップアップ N を
-//! 消す。ポップアップは、出した順に 1 から番号を付ける。`decoration server-side`・
+//! 消す。ポップアップは、出した順に 1 から番号を付ける。`popup-chain N`・`popup-fan N`・`popup-destroy N`・
+//! `popup-again N` の行は、ポップアップの深さと数の上限を確かめるためのもの(`Wire::popup_command`)。
+//! `--keep-done-popups` を付けると、popup_done を受けてもポップアップを消さない。`decoration server-side`・
 //! `decoration client-side` の行は、装飾のオブジェクトが無ければ作り、そのモードを求める。届いた configure に
 //! 応じたら commit して、`window: decoration committed` を書く。`cursor X Y W H` の行は、text-input の
 //! カーソルの矩形を変えて commit する。`geometry X Y W H` の行は、ウィンドウの幾何を
@@ -113,6 +115,7 @@ const CURSOR: [i32; 4] = [10, 20, 2, 16];
 #[derive(Default)]
 struct Options {
     setup: WindowSetup,
+    keep_done_popups: bool,
     pointer: bool,
     keyboard: bool,
     move_on_press: bool,
@@ -220,6 +223,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             }
             "--ignore-close" => options.ignore_close = true,
             "--ignore-ping" => (options.ignore_close, options.ignore_ping) = (true, true),
+            "--keep-done-popups" => options.keep_done_popups = true,
             "--size" => options.size = Some(crate::layer::parse_size(&value()?)?),
             "--color" => options.pixel = Some(crate::layer::parse_color(&value()?)?),
             "--follow-size" => options.follow_size = true,
@@ -254,6 +258,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     }
     let mut wire = connect()?;
     wire.print_configures = true;
+    wire.keep_done_popups = options.keep_done_popups;
     // プールは、ウィンドウを出している間、持ち続ける。
     let (width, height) = options
         .size
@@ -491,6 +496,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     return Err(format!("geometry needs X Y W H: {rest}"));
                 };
                 wire.set_geometry(x, y, w, h)?;
+            }
+            if wire.popup_command(&command)? {
+                continue;
             }
             if command == "popup-cycle" {
                 wire.open_popup_cycle()?;

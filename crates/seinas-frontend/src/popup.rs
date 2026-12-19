@@ -13,7 +13,12 @@
 //!   キーを独り占めし、bottom と background の層では on_demand と同じに扱う(wlr-layer-shell の決まり)。on_demand は、
 //!   押したときにフォーカスを渡し、ほかを押したら外す。
 //!
+//! - 上限:ポップアップの深さは 32 段まで(Smithay の局所パッチが、越えるものを拒む)。クライアントごとの、消されて
+//!   いない xdg_popup は、256 を越えたら表示せず(popup_done)、1024 を越えたら接続を切る。
+//!
 //! 決まりの説明は `docs/window-placement.md` の「ポップアップ」と「layer surface と使える範囲」にある。
+
+use std::collections::HashMap;
 
 use smithay::{
     desktop::{
@@ -23,7 +28,11 @@ use smithay::{
     input::SeatHandler,
     reexports::{
         wayland_protocols::xdg::shell::server::{xdg_popup, xdg_wm_base},
-        wayland_server::{protocol::wl_surface::WlSurface, Resource},
+        wayland_server::{
+            backend::{protocol::ProtocolError, ClientId, ObjectId},
+            protocol::wl_surface::WlSurface,
+            Resource,
+        },
     },
     utils::{IsAlive, Logical, Rectangle, Serial},
     wayland::{
@@ -34,7 +43,7 @@ use smithay::{
         },
     },
 };
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
     decoration::content_location,
@@ -44,6 +53,50 @@ use crate::{
 
 /// 覚えておく、直前の入力の serial の数(grab の serial を確かめるのに使う)。
 const RECENT_SERIALS: usize = 8;
+
+/// クライアントごとの、表示するポップアップの数の上限。消されていない xdg_popup(表示しなかったもの・拒んだものも
+/// 含む)がこれを越えたら、新しいポップアップは表示せず、popup_done を送る。決め方は `docs/window-placement.md` の
+/// 「ポップアップの上限」。
+pub const MAX_SHOWN_POPUPS_PER_CLIENT: usize = 256;
+
+/// クライアントごとの、消されていない xdg_popup の数の上限(強制の上限)。越えたら接続を切る(popup_done は
+/// オブジェクトを消す命令ではないので、消さないクライアントは、表示の上限だけでは溜め続けられる)。
+pub const MAX_POPUPS_PER_CLIENT: usize = 1024;
+
+/// クライアントごとの、消されていない xdg_popup の数。作ったとき(new_popup)に足し、destroy のとき
+/// (popup_destroyed)に引く。popup_done を送っても引かない。xdg_wm_base が複数あっても、クライアントでまとめる。
+#[derive(Debug, Default)]
+pub struct PopupCounts {
+    per_client: HashMap<ClientId, usize>,
+    owner: HashMap<ObjectId, ClientId>,
+}
+
+impl PopupCounts {
+    /// `popup` を数に足し、そのクライアントの今の数を返す(クライアントが分からなければ 0)。
+    fn add(&mut self, popup: &PopupSurface) -> usize {
+        let Some(client) = popup.xdg_popup().client() else {
+            return 0;
+        };
+        let client = client.id();
+        self.owner.insert(popup.xdg_popup().id(), client.clone());
+        let count = self.per_client.entry(client).or_default();
+        *count += 1;
+        *count
+    }
+
+    /// 消えた `popup` を、数から引く。
+    fn remove(&mut self, popup: &PopupSurface) {
+        let Some(client) = self.owner.remove(&popup.xdg_popup().id()) else {
+            return;
+        };
+        if let Some(count) = self.per_client.get_mut(&client) {
+            *count -= 1;
+            if *count == 0 {
+                self.per_client.remove(&client);
+            }
+        }
+    }
+}
 
 /// grab したポップアップの連なり。`popups` は、下(根元に近いもの)から順。
 #[derive(Debug, Clone)]
@@ -68,6 +121,8 @@ pub enum GrabRefusal {
     AlreadyMapped,
     /// 連なりのいちばん上でないポップアップの子への grab(xdg_wm_base.not_the_topmost_popup のエラー)。
     NotTopmost,
+    /// 表示していないポップアップ(上限を越えたなど。もう popup_done を送ってある)への grab。
+    NotShown,
     /// 根元が見つからない(もう去った)。
     NoRoot,
 }
@@ -126,7 +181,47 @@ impl<D: SeatHandler + 'static> Frontend<D> {
 
     /// 新しいポップアップ(xdg_surface.get_popup)。親がまだ無い(layer surface の get_popup を待つ)ときは、置き方を
     /// 後で決める。
+    ///
+    /// 上限を越えるものは表示しない(popup_done を送り、PopupManager に入れない):Smithay が拒んだもの(深さが 32 段を
+    /// 越える、親が拒まれたか消えたポップアップ)、クライアントの消されていない xdg_popup が 256 を越えたもの、親の
+    /// ポップアップを表示していないもの。1024 を越えたら、接続を切る。
     pub fn new_popup(&mut self, popup: PopupSurface, positioner: PositionerState) {
+        let count = self.popup_counts.add(&popup);
+        if count > MAX_POPUPS_PER_CLIENT {
+            if let Some(client) = popup.xdg_popup().client() {
+                warn!(
+                    "a client was disconnected: it has more than {MAX_POPUPS_PER_CLIENT} xdg_popup objects that are not destroyed"
+                );
+                // wayland-server 0.31.14 には wl_display.no_memory を送る口が無いので、理由を付けて切るだけ
+                // (クライアントには、接続が閉じたとだけ見える)。
+                client.kill(
+                    &self.display_handle,
+                    ProtocolError {
+                        code: 2,
+                        object_id: 1,
+                        object_interface: "wl_display".into(),
+                        message: format!(
+                            "more than {MAX_POPUPS_PER_CLIENT} xdg_popup objects that are not destroyed"
+                        ),
+                    },
+                );
+            }
+            return;
+        }
+        let hidden = if popup.is_refused() {
+            Some("deeper than the limit, or under a refused or destroyed popup")
+        } else if count > MAX_SHOWN_POPUPS_PER_CLIENT {
+            Some("too many popups of the client")
+        } else if self.parent_popup_is_not_shown(&popup) {
+            Some("its parent popup is not shown")
+        } else {
+            None
+        };
+        if let Some(reason) = hidden {
+            debug!("a popup is not shown ({reason}); sending popup_done");
+            popup.send_popup_done();
+            return;
+        }
         popup.with_pending_state(|state| {
             state.positioner = positioner;
             state.geometry = positioner.get_geometry();
@@ -135,6 +230,19 @@ impl<D: SeatHandler + 'static> Frontend<D> {
         if let Err(e) = self.popups.track_popup(PopupKind::Xdg(popup)) {
             warn!("a popup could not be tracked: {e:?}");
         }
+    }
+
+    /// 親がポップアップで、そのポップアップを表示していないか(上限を越えたか、もう消えた)。
+    fn parent_popup_is_not_shown(&self, popup: &PopupSurface) -> bool {
+        popup.get_parent_surface().is_some_and(|parent| {
+            get_role(&parent) == Some(XDG_POPUP_ROLE) && self.popups.find_popup(&parent).is_none()
+        })
+    }
+
+    /// ポップアップ `popup` が消えた(xdg_popup の destroy か、クライアントが去った)。数から引き、連なりから外す。
+    pub fn popup_destroyed(&mut self, popup: &PopupSurface) {
+        self.popup_counts.remove(popup);
+        self.forget_dead_popups();
     }
 
     /// layer surface を親にしたポップアップ(zwlr_layer_surface_v1.get_popup)。
@@ -174,6 +282,9 @@ impl<D: SeatHandler + 'static> Frontend<D> {
 
     /// ポップアップ `popup` の grab(xdg_popup.grab)を受けるか決め、受けたら連なりに足す。
     pub fn grab_popup(&mut self, popup: PopupSurface, serial: Serial) -> Result<(), GrabRefusal> {
+        if self.popups.find_popup(popup.wl_surface()).is_none() {
+            return Err(GrabRefusal::NotShown);
+        }
         if !self.input_serials.contains(&serial) {
             // 仕様:コンポジタが grab を断ったら、ポップアップはすぐ閉じる。
             popup.send_popup_done();

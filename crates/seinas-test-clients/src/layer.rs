@@ -19,7 +19,9 @@
 //!
 //! 標準入力の `popup X Y W H [grab] [child] …` の行は、layer surface のポップアップを出す(zwlr_layer_surface_v1.get_popup。
 //! child なら、いちばん新しいポップアップの子)。書き方と、標準出力に書く行(`window: popup 1 configure …` など)は、
-//! `test-client window` と同じ。anchor rect は、layer surface の左上から (X, Y) の 1x1。
+//! `test-client window` と同じ。anchor rect は、layer surface の左上から (X, Y) の 1x1。`popup-chain N`・`popup-fan N`・
+//! `popup-destroy N`・`popup-again N` の行も、`test-client window` と同じ(1 段目の親は layer surface)。`sync` の行は、
+//! それまでの頼みをコンポジタが処理し終えたときに `layer: synced` を書く。
 //!
 //! 標準出力には、`layer: configure WxH`(configure が届くたび)と、`layer: drawn`(最初の絵が描かれたとき)を書く。
 
@@ -139,8 +141,19 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             }
         }
     });
+    // 標準入力の `sync` で送った wl_display.sync の wl_callback。
+    let mut sync = None;
     loop {
         for command in commands.try_iter() {
+            if command == "sync" {
+                let id = wire.new_id();
+                wire.send(&crate::message(1, 0, &id.to_le_bytes()))?;
+                sync = Some(id);
+                continue;
+            }
+            if wire.popup_command(&command)? {
+                continue;
+            }
             if let Some(rest) = command.strip_prefix("popup ") {
                 match crate::window::parse_popup(rest) {
                     Ok(spec) => {
@@ -153,6 +166,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         match wire.poll_event()? {
             Polled::Closed => return Ok(true),
             Polled::Event(event) => {
+                if Some(event.object) == sync {
+                    sync = None;
+                    println!("layer: synced");
+                    let _ = std::io::stdout().flush();
+                    continue;
+                }
                 if let Some(error) = protocol_error(&event) {
                     return Err(format!("protocol error: {error}"));
                 }

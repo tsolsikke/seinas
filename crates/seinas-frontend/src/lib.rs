@@ -241,6 +241,8 @@ pub struct Frontend<D: SeatHandler> {
     pub layer_shell_state: WlrLayerShellState,
     /// ポップアップ(xdg_popup)を追う。置き方と描く順に使う(`popup.rs`)。
     pub popups: PopupManager,
+    /// クライアントごとの、消されていない xdg_popup の数(上限のため)。
+    pub popup_counts: popup::PopupCounts,
     /// grab したポップアップの連なり。grab の間は、いちばん上のポップアップにキーボードのフォーカスを付ける。
     pub popup_grab: Option<popup::PopupGrabChain>,
     /// 押したときにキーボードのフォーカスを受けた layer surface(keyboard_interactivity が on_demand のもの)。
@@ -2647,8 +2649,8 @@ macro_rules! delegate_frontend {
                 $crate::FrontendHost::frontend_mut(self).reposition_popup(surface, positioner, token);
                 $crate::changed(self);
             }
-            fn popup_destroyed(&mut self, _surface: $crate::smithay::wayland::shell::xdg::PopupSurface) {
-                $crate::FrontendHost::frontend_mut(self).forget_dead_popups();
+            fn popup_destroyed(&mut self, surface: $crate::smithay::wayland::shell::xdg::PopupSurface) {
+                $crate::FrontendHost::frontend_mut(self).popup_destroyed(&surface);
                 $crate::sync_keyboard_focus(self);
                 $crate::changed(self);
             }
@@ -2852,6 +2854,7 @@ macro_rules! delegate_frontend {
                     shadows: Default::default(),
                     popups: Default::default(),
                     popup_grab: None,
+                    popup_counts: Default::default(),
                     layer_focus: None,
                     input_serials: Vec::new(),
                     swallowed_button: None,

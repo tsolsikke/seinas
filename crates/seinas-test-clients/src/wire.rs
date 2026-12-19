@@ -93,6 +93,9 @@ struct Popup {
     /// 絵を置いた pool(捨てると閉じる)。
     pools: Vec<File>,
     done: bool,
+    /// xdg_popup を消したか(`popup-destroy` か `close_popup`)。消した後に届いた configure には答えない(役割の
+    /// オブジェクトの無い面への要求になるため。ふつうのクライアントも答えない)。
+    gone: bool,
     /// 絵を出したときに頼んだ frame コールバックと、その絵の大きさ。届いたら `popup N drawn WxH` を書く。
     frame: Option<(u32, i32, i32)>,
 }
@@ -148,6 +151,8 @@ impl Event {
 pub struct Wire {
     stream: UnixStream,
     incoming: Vec<u8>,
+    /// popup_done を受けても、ポップアップを消さないか(消さないクライアントのまね。数の上限を確かめるため)。
+    pub keep_done_popups: bool,
     /// xdg_toplevel.configure が届くたびに、中身を標準出力に書くか。
     pub print_configures: bool,
     /// 次に配る、オブジェクトの番号。
@@ -513,6 +518,7 @@ impl Wire {
             size: None,
             pools: Vec::new(),
             done: false,
+            gone: false,
             frame: None,
         });
         Ok(self.popups.len())
@@ -523,6 +529,76 @@ impl Wire {
         let body: Vec<u8> = [x, y, w, h].iter().flat_map(|v| v.to_le_bytes()).collect();
         self.send(&message(XDG_SURFACE, 3, &body))?;
         self.send(&message(SURFACE, 6, &[]))
+    }
+
+    /// ポップアップの数と深さを確かめるための行を扱う。扱ったらtrue。
+    ///
+    /// - `popup-chain N`:親子に N 段つないだポップアップを出す(1 段目の親は、ウィンドウか layer surface)。
+    /// - `popup-fan N`:同じ親(ウィンドウか layer surface)の下に、N 個のポップアップを出す。
+    /// - `popup-destroy N`:ポップアップ N の xdg_popup だけを消す(xdg_surface と wl_surface は残す)。
+    /// - `popup-again N`:ポップアップ N の xdg_surface に、もう一度 get_popup を頼む(親はウィンドウ。コンポジタが
+    ///   断るはずの頼み)。
+    ///
+    /// どのポップアップも、大きさは 10x10、anchor rect は親の (2, 2)。出した順に番号を付け、ふつうの `popup` の行と
+    /// 同じく、configure・popup_done などを書く。
+    pub fn popup_command(&mut self, command: &str) -> Result<bool, String> {
+        let Some((name, number)) = command.split_once(' ') else {
+            return Ok(false);
+        };
+        let Ok(number) = number.trim().parse::<usize>() else {
+            return Ok(false);
+        };
+        let spec = crate::window::parse_popup("2 2 10 10")?;
+        match name {
+            "popup-chain" => {
+                for i in 0..number {
+                    self.open_popup(PopupSpec {
+                        child: i > 0,
+                        ..spec
+                    })?;
+                }
+            }
+            "popup-fan" => {
+                for _ in 0..number {
+                    self.open_popup(spec)?;
+                }
+            }
+            "popup-destroy" => {
+                let popup = self
+                    .popups
+                    .get_mut(number.wrapping_sub(1))
+                    .ok_or("no such popup")?;
+                popup.gone = true;
+                let popup = popup.popup;
+                // xdg_popup.destroy
+                self.send(&message(popup, 0, &[]))?;
+            }
+            "popup-again" => {
+                let (xdg_surface, spec) = {
+                    let popup = self
+                        .popups
+                        .get(number.wrapping_sub(1))
+                        .ok_or("no such popup")?;
+                    (popup.xdg_surface, popup.spec)
+                };
+                let positioner = self.positioner(spec, spec.anchor_x, spec.anchor_y)?;
+                let popup = self.new_id();
+                // xdg_surface.get_popup(新しい番号、親の xdg_surface、positioner)
+                self.send(&message(
+                    xdg_surface,
+                    2,
+                    &[
+                        popup.to_le_bytes(),
+                        XDG_SURFACE.to_le_bytes(),
+                        positioner.to_le_bytes(),
+                    ]
+                    .concat(),
+                ))?;
+                self.send(&message(positioner, 0, &[]))?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     /// 互いに親になる 2 つのポップアップを頼む(コンポジタが断るはずの頼み)。1 つ目は、まだ役割の無い 2 つ目を
@@ -637,6 +713,7 @@ impl Wire {
                 .ok_or("no such popup")?;
             (popup.popup, popup.xdg_surface, popup.surface)
         };
+        self.popups[index.wrapping_sub(1)].gone = true;
         self.send(&message(popup, 0, &[]))?;
         self.send(&message(xdg_surface, 0, &[]))?;
         self.send(&message(surface, 0, &[]))
@@ -689,7 +766,9 @@ impl Wire {
                 1 => {
                     self.popups[index].done = true;
                     self.say(&format!("popup {n} done"));
-                    self.close_popup(n)?;
+                    if !self.keep_done_popups {
+                        self.close_popup(n)?;
+                    }
                 }
                 // xdg_popup.repositioned(token)
                 2 => self.say(&format!("popup {n} repositioned {}", int(0))),
@@ -698,7 +777,7 @@ impl Wire {
             return Ok(true);
         }
         // xdg_surface.configure(serial):応じて、届いた大きさの絵を出す。
-        if event.opcode == 0 {
+        if event.opcode == 0 && !self.popups[index].gone {
             let xdg_surface = self.popups[index].xdg_surface;
             self.send(&message(xdg_surface, 4, &event.body[..4]))?;
             if let (Some((w, h)), false) = (self.popups[index].size, self.popups[index].done) {
@@ -1115,6 +1194,7 @@ pub fn connect() -> Result<Wire, String> {
     Ok(Wire {
         stream,
         incoming: Vec::new(),
+        keep_done_popups: false,
         print_configures: false,
         next_id: FIRST_FREE,
         decoration: None,

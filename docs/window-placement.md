@@ -317,6 +317,35 @@ grab(xdg_popup.grab):
 - grab の前にクライアントへ渡した押下(右のボタンを押したままメニューを出すときなど)を、grab の間に離したときも、Seinas は離したことを覚えます(押したままのつもりで残ると、その後の押下でウィンドウを raise しなくなるため)。
 - grab の無いポップアップ(ツールチップなど)は、Seinas からは閉じません。閉じるのは、クライアントです。
 
+### ポップアップの上限
+
+クライアントの要求だけで、コンポジタを長く止めたり、メモリーを使わせ続けたりできないよう、ポップアップの深さと数に上限を置きます(2026-12-19 の決定。ZeikOS の上でも、入力なしで届く形だったため)。
+
+| 上限 | 値 | 越えたとき |
+| --- | --- | --- |
+| 深さ(根のウィンドウか layer surface の直下を 1 段目とする) | 32 段 | 33 段目からは、親につながず、popup_done を送る(接続は切らない)。拒んだポップアップや、xdg_popup が消えたポップアップを親にしたものも同じ |
+| クライアントごとの、消されていない xdg_popup(表示しなかったもの・拒んだものも含む) | 256 個(表示の上限) | 257 個目からは、表示せず(PopupManager に入れず)、popup_done を送る。親のポップアップを表示していない子も同じ |
+| 同じ数 | 1024 個(強制の上限) | 1025 個目で、接続を切る |
+
+- 数は、xdg_popup を作ったときに足し、destroy したとき(クライアントが去ったときも)に引きます。popup_done を送っても引きません(popup_done はオブジェクトを消す命令ではなく、消さないクライアントは、表示の上限だけでは溜め続けられるため)。同じクライアントが xdg_wm_base を複数作っても、合わせて数えます。layer surface のポップアップも同じ数に入ります。
+- 強制の上限で切るときは、wl_display の no_memory(コード 2)を理由にして切ります。ただし、使っている wayland-server 0.31.14 には、no_memory のエラーをクライアントへ送る口が無いので、クライアントには、接続が閉じたとだけ見えます。理由は、コンポジタのログに残ります。
+- 深さで断る形を、protocol error ではなく popup_done にしたのは、深さの上限が Seinas の資源の方針で、仕様の言う「不正な親」には当たらず、正規のアプリを接続ごと落とさないためです。仕様は、コンポジタがポップアップをいつ閉じてもよい(popup_done)としています。
+- 深さを 32 段に保つため、次のものは仕様のとおり protocol error で断ります(Smithay の局所パッチ。`docs/smithay-patches.md`)。
+  - 自分自身や子のポップアップを親にしたもの、役割の無い xdg_surface を親にしたもの:xdg_wm_base の invalid_popup_parent。
+  - 役割のオブジェクトが生きている xdg_surface への get_popup・get_toplevel:xdg_surface の already_constructed。
+  - 子のポップアップが残る xdg_popup の destroy:xdg_wm_base の not_the_topmost_popup。
+  - これで、つながったポップアップの連なりは、いつも 32 段以下になります。親を辿る処理(根の探し、位置の計算、ポップアップの木の出し入れ・描く順・閉じる順)は、どれも 32 段で頭打ちになり、木の大きさは表示の上限(256)で抑えられます。
+- 値の決め方:
+  - 深さ 32 段:ふつうのアプリの深さは、入れ子のメニューの段の数です(GTK 3 と Qt は、サブメニュー 1 段ごとにポップアップ 1 つ。メニューバーから数えて、ふつうは 2〜4 段。GTK 4 の PopoverMenu は、サブメニューを同じ popover の中で切り替える)。いちばん深くなりうるのは、ブラウザーのブックマークのフォルダーの入れ子で、Chromium は、ポップアップの親のポップアップの xdg_surface を、次のポップアップの親にする(下の参照先)。32 段は、これらに十分な余裕がある値です。実物のアプリで深さは測っていません。
+  - 処理の時間(2026-12-18 に、release のビルドで、コンポジタの CPU 時間を測った):親子の連なりは、32 段で 10 ms 未満、1000 段で 160 ms、4000 段で 2.6 秒(上限の前は、20000 段で約 2 分、ほかのクライアントに答えなかった)。同じ親に並べる形は、256 個で 10 ms 未満、4000 個で 0.63 秒。どちらも数の 2 乗で増えます。
+  - 表示の上限 256 個:開いているメニューの連なり(32 段まで)に、ツールチップや候補の一覧を足しても、十分に余る数です。
+  - 強制の上限 1024 個:消さないクライアントが溜められる数の上限です。1024 個を溜めたときのコンポジタの増え方は、約 7.5 MB でした(`tests/popup_limits.rs`)。
+- 見直しの条件:深さか数の上限で、ふつうのアプリが困る形(メニューが開かない、接続が切れる)が実測されたら、値を見直します。
+- ほかのコンポジタ(2026-12-18〜19 に、各々の master のソースを読んだ):wlroots・mutter・KWin は、深さと数の上限を持っていません。役割の無い親は 3 つとも断り、wlroots と mutter は、子の残る xdg_popup の destroy も断ります。wlroots は、役割のオブジェクトが残る xdg_surface への 2 回目も断ります(xdg_wm_base の role)。
+- 参照先(読んだバージョンとコミットで固定):
+  - xdg-shell:wayland-protocols のクレート 0.32.13 に入っている `protocols/stable/xdg-shell/xdg-shell.xml`。xdg_wm_base.error の not_the_topmost_popup(45 行)と invalid_popup_parent(47 行)、xdg_positioner の constraint_adjustment(239 行)、xdg_surface.error の already_constructed(464 行)、xdg_popup.destroy の「topmost でなければ not_the_topmost_popup」(1285〜1286 行)、xdg_popup の popup_done(1358 行)。
+  - Chromium:`ui/ozone/platform/wayland/host/xdg_popup.cc`(chromium/chromium の main の c755178167afd15bb2739b6b6b342d141844aa07。2026-12-19 に読んだ。このファイルの最後の変更は 8e7c39e97e37ead4ca0bdd3a18801f665d602f61)。`XdgPopup::Initialize`(130 行〜)は、親のウィンドウの xdg_surface を親にして get_popup し、`XdgPopup::OnPopupDone`(359 行〜)は、ウィンドウを隠して、閉じる要求を処理する(接続を切らずに閉じる道)。
+
 ## クリップボードとドラッグ&ドロップ
 
 wl_data_device_manager(バージョン 3)を出します。仕組みは Smithay(`DataDeviceState`)に任せます。GTK 3 は、これが無いと wl_seat を使わず、キーもポインターも受け取りません。
