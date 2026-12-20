@@ -2168,6 +2168,38 @@ fn next_ime_line(ime: &TestClient, prefix: &str) -> String {
     }
 }
 
+/// アプリより後からつないだ IME にも、入力の種類(content_type)が、activate と、その done の間に届く。IME が去って、
+/// 別の IME がつながったときも同じ。[`wait_for_activate`] は、done を待つ間にほかの行を捨てるので使わず、間の行を全部見る。
+#[test]
+fn an_ime_that_connects_later_gets_the_content_type_before_done() {
+    let seinas = Compositor::start_with_input("il");
+    let window = seinas.connect_test_client(&[
+        "window",
+        "--text-input",
+        "--content-type",
+        "password,hidden-text,sensitive-data",
+    ]);
+    window.wait_for_line("window: drawn");
+    for which in ["the first ime", "the second ime"] {
+        let ime = seinas.connect_ime_client(&["ime"]);
+        ime.wait_for_line("ime: activate");
+        let mut lines = Vec::new();
+        loop {
+            let line = ime.next_line(which);
+            match line.as_str() {
+                "ime: done" => break,
+                // ready は、activate の前にも後にも来る。
+                "ime: ready" => {}
+                _ => lines.push(line),
+            }
+        }
+        assert_eq!(lines, ["ime: content-type 192 8"], "{which}");
+        // IME が去ると、アプリに leave が届く。それを待ってから、次の IME をつなぐ。
+        drop(ime);
+        window.wait_for_line("window: text-input leave");
+    }
+}
+
 /// アプリが決めた入力の種類(content_type)が、IME に届く。有効にしたときと、途中で変えたとき。パスワードの欄は、
 /// purpose が password(8)、hint が hidden-text(0x40)と sensitive-data(0x80)で 192。
 #[test]

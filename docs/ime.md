@@ -83,7 +83,7 @@ IME が去った後(接続断でも緊急解除でも)は、次の順に届き�
 - IME の commit_string・preedit・delete_surrounding_text は、IME の commit で、フォーカスのあるクライアントの、有効な text-input へまとめて渡します(text-input の done)。Smithay 0.7.0 の部品のままです。
 - アプリが送る、有効・無効、周りの文字、カーソルの矩形、入力の種類は、アプリの commit で IME へ渡します(IME の done)。
 - 入力の種類と、変化の理由(text_change_cause)の知らない値は、断らずに丸めます:purpose は normal、hint は知っているビットだけ、理由は other です(mutter・KWin と同じ。Smithay の局所パッチ。`docs/smithay-patches.md`)。
-- 知られている制限:アプリが入力欄を有効にした後で IME がつながると、IME には activate と done が届きますが、入力の種類(content_type)は、アプリが次に入力の種類を送って commit するまで届きません。input-method-v2 の activate の決まり(「text input が対応していれば、次の done の前に content_type が続く」)とは食い違います。Smithay 0.7.0 の部品の振る舞いです(2026-12-13 に、テスト用のアプリと IME で確かめた。直していない)。
+- アプリより後から IME がつながったときも、入力の種類は IME に届きます。IME がつながると、Smithay が、フォーカスのあるアプリの text-input へ enter を送り、アプリは、有効にし直して入力の種類を送ります(enable は前の状態を消すので、text-input-v3 では、アプリが同じ commit で送り直す決まり)。IME には activate、content_type、done の順に届きます。前の IME が去って、別の IME がつながったときも同じです。コンポジタは、入力の種類を覚えて送り直すことはしません。
 - IME が確定してから、そのキーを virtual-keyboard で戻すと(Kieli の、変換中の文字があるときにほかのキーが来た形)、アプリには、text-input の commit_string と done が、そのキーの `wl_keyboard.key` より先に届きます。IME の要求は届いた順に処理し、確定は IME の commit の時点でアプリへ送るためです(下の「確定とキーの順の記録」)。
 
 ### 確定とキーの順の記録(WAYLAND_DEBUG)
@@ -179,6 +179,7 @@ IME が 1 つつないでいる間は、2 つ目からの `get_input_method` を
 | `the_activation_follows_the_application_enabling_and_disabling_the_text_input` | アプリが text-input を無効にすると IME に deactivate と done が届き、無効の間のキーも IME の grab に届いてから、変換されずにアプリへ戻り、有効にし直すと activate と done が届いて、また変換する(ADR 0004 の 4 の項目 1) |
 | `the_preedit_is_updated_cleared_and_committed_in_order` | 変換中の文字の更新(あ・あい)、短くする(あ)、消す(空)、打ち直して確定(あ)が、送った順に、done ごとに届く(項目 2) |
 | `the_content_type_set_by_the_application_reaches_the_ime` | アプリが決めた入力の種類(パスワードの欄:purpose 8、hint 192)が、有効にしたときに IME に届き、途中で変えたもの(normal、pin)も届く |
+| `an_ime_that_connects_later_gets_the_content_type_before_done` | アプリより後からつないだ IME と、その IME が去った後につないだ別の IME に、入力の種類が、activate と done の間に届く |
 | `unknown_content_type_values_do_not_stop_the_compositor` | アプリが範囲外の入力の種類(purpose 99、どのバージョンにも無い hint のビット)を送っても、コンポジタは落ちず、IME には知っている値に丸めて届き(purpose は normal、hint は知っているビットだけ。text-input-v3 のバージョン 2 の hint 0x400 は、そのまま届く)、ほかのクライアントにも答える(Smithay の局所パッチ。`docs/smithay-patches.md`) |
 | `a_commit_and_its_done_reach_the_application_before_the_key_that_followed` | IME が確定してからキーを戻すとき、アプリには、text-input の確定と done が、そのキーより先に届く(上の「確定とキーの順の記録」) |
 | `an_answer_sent_before_a_focus_change_does_not_reach_the_new_window` | フォーカスを変える前にためた変換中の文字を、変えた後に送っても、新しいウィンドウに入らない(古い serial の commit を捨てる)。その後に新しく打った文字は届く(項目 3) |
