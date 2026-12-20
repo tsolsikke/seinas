@@ -197,3 +197,18 @@ fn the_drag_modifier_moves_and_resizes_any_window() {
         }
     }
 }
+
+/// 枠の角の丸み 2 つより狭いウィンドウでも、コンポジタは止まらず、飾りとコンテンツを描く(枠のまっすぐな所の幅が負に
+/// なり、debug のビルドでは Smithay の確かめで落ちていた)。
+#[test]
+fn a_window_narrower_than_its_rounded_corners_does_not_stop_the_compositor() {
+    let mut seinas = Compositor::start("de-narrow");
+    for size in ["1x40", "13x40", "14x40"] {
+        let client = seinas.connect_test_client(&["window", "--size", size]);
+        client.wait_for_line("window: drawn");
+        seinas.wait_for_screen(size, |shot| shot.pixel(0, BAR) == ORANGE);
+        assert!(seinas.process.is_running(), "{size}");
+        drop(client);
+        seinas.wait_for_screen("no window", |shot| shot.pixel(0, BAR) == BACKGROUND);
+    }
+}

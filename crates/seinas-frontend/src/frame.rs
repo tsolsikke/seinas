@@ -142,12 +142,16 @@ pub fn border_elements(
         })
         .collect();
     // まっすぐな所(角を除く)。上、下、左、右。
-    let lines = vec![
+    let lines = [
         [x + r, y, w - 2 * r, b],
         [x + r, y + h - b, w - 2 * r, b],
         [x, y + r, b, h - 2 * r],
         [x + w - b, y + r, b, h - 2 * r],
-    ];
+    ]
+    .into_iter()
+    // 角の丸み 2 つより狭いウィンドウでは、まっすぐな所が残らない(幅が負になる)。
+    .filter(|&[_, _, w, h]| w > 0 && h > 0)
+    .collect();
     (images, lines)
 }
 
