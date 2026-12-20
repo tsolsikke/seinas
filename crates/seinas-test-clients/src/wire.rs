@@ -196,6 +196,14 @@ pub struct Wire {
     data: Option<data::DataState>,
 }
 
+/// コンポジタが接続を切ったために、送れなかったか。
+fn is_disconnected(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+    )
+}
+
 impl Wire {
     /// まだ使っていない、オブジェクトの番号を1つ取る。
     pub fn new_id(&mut self) -> u32 {
@@ -203,10 +211,14 @@ impl Wire {
         self.next_id - 1
     }
 
+    /// バイト列を送る。コンポジタがもう接続を切っていて送れないときは、失敗にしない。断られる要求の後に続けて送ると、
+    /// コンポジタが先にエラーを送って切ることがあり、ここで終わると、届いているエラーを読めないため。接続が切れた
+    /// ことは、届いているものを読み終えた後に、[`Wire::poll_event`] が `Polled::Closed` で知らせる。
     pub fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.stream
-            .write_all(bytes)
-            .map_err(|e| format!("cannot send: {e}"))
+        match self.stream.write_all(bytes) {
+            Err(e) if !is_disconnected(&e) => Err(format!("cannot send: {e}")),
+            _ => Ok(()),
+        }
     }
 
     /// [`Wire::list_globals`] で受け取った global の interface の名前(届いた順)。
@@ -245,10 +257,12 @@ impl Wire {
             libc::sendmsg(self.stream.as_raw_fd(), &header, libc::MSG_NOSIGNAL)
         };
         if sent != bytes.len() as isize {
-            return Err(format!(
-                "cannot send the pool: {}",
-                std::io::Error::last_os_error()
-            ));
+            let error = std::io::Error::last_os_error();
+            // 接続がもう切られているときは、`send` と同じく失敗にしない。
+            if sent < 0 && is_disconnected(&error) {
+                return Ok(());
+            }
+            return Err(format!("cannot send the pool: {error}"));
         }
         Ok(())
     }

@@ -97,7 +97,7 @@ ZeikOS の上では、release の `seinas-standalone`(コンポジタ)・`seinas
 
 ### 置くファイル(v0.4.2)
 
-release `v0.4.2` の成果物です。大きさと SHA-256 は、release の `SHA256SUMS` と同じになるはずのものです(2026-12-20 に、`fb312c5` を取り出した木で、`tools/release-standalone.sh --before-push v0.4.2` で作った。実行ファイルは、ソースと Rust と Cargo.lock が同じなら同じバイトになる(`docs/release.md` の「再現可能なビルド」)。その後のコミットは文書だけ)。release を作るときに、スクリプトがこの表と見比べます。
+release `v0.4.2` の成果物です。大きさと SHA-256 は、release の `SHA256SUMS` と同じになるはずのものです(2026-12-20 に、`fb312c5` を取り出した木で、`tools/release-standalone.sh --before-push v0.4.2` で作った。実行ファイルは、ソースと Rust と Cargo.lock が同じなら同じバイトになる(`docs/release.md` の「再現可能なビルド」)。その後のコミットは、文書と、配らないテスト用のクライアントだけ)。release を作るときに、スクリプトがこの表と見比べます。
 
 | release の上の名前 | 置き場(ZeikOS のイメージ。例) | 大きさ(バイト) | SHA-256 |
 | --- | --- | --- | --- |
