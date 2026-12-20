@@ -62,6 +62,7 @@ tier_of() {
     case $1 in
         Cargo.toml|*/Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/*|THIRD-PARTY/*|\
         tools/build-musl.sh|tools/build-musl-libs.sh|tools/third-party.py|tools/check-deps.sh|\
+        tools/check-fork-rev.py|\
         tools/check-no-wayland.sh|tools/elf-report.sh|tools/fetch-fonts.sh|tools/release-*)
             echo full ;;
         crates/*/tests/golden/*|crates/*/tests/golden.rs|crates/seinas-standalone/tests/golden_*.rs|\
@@ -219,6 +220,8 @@ fi
 
 # ---- full の段
 if [ "$(rank "$tier")" -ge 4 ]; then
+    # 手元の cargo のキャッシュにだけある rev(push していない fork)では、手元は通り、CI だけが落ちる。
+    step "fork の rev が GitHub から取れること" python3 tools/check-fork-rev.py
     step "依存の一覧とライセンス文" python3 tools/third-party.py --check
     # ホストのロック(tools/zeikos-lock.sh)の振る舞い。本物のロックには触らない。待つ上限の 1 秒に頼る判定がある。
     step "ホストのロックの確かめ" tools/zeikos-lock-test.sh

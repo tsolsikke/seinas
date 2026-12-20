@@ -37,7 +37,7 @@ push の前に行う確かめを、変更の種類に応じた段に分けます
 | docs | 文書だけ(`*.md`、`docs/`、`LICENSE`) | 差分の空白(`git diff --check`)、新しく書いた行の課題のキー、古い言い方(「使わない語」の表の語は落とす。対応表の語は表示するだけ)、コミットメッセージの形 |
 | code | コード(上と下のどれにも当たらないもの。`crates/` の多く、`tools/` のほとんど) | 上に加えて、fmt・clippy・rustdoc(警告を止める)・ホストのテスト(golden を含む)・テストの後に残ったプロセスの確かめ(`tools/check-leftovers.py`) |
 | visual | 見た目に関わるもの(`seinas-render`・`seinas-text`・`seinas-fbdev` の全体、`seinas-frontend` の `decoration.rs`・`title_bar.rs`・`lib.rs`、`seinas-taskbar` と `seinas-wallpaper` の `lib.rs`、`tests/golden/`・`tests/golden.rs`) | 上に加えて、golden の決まり(既存の正解データの作り直しと `src/` の変更が、同じコミットに無いか) |
-| full | 依存・ビルド(`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.github/`、`THIRD-PARTY/`、`tools/build-musl.sh` などのビルドと依存の道具) | 上に加えて、third-party の確かめ、ホストのロックの確かめ(`tools/zeikos-lock-test.sh`)、依存の検査、musl の静的ビルドとテスト、SHA-256 |
+| full | 依存・ビルド(`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.github/`、`THIRD-PARTY/`、`tools/build-musl.sh` などのビルドと依存の道具) | 上に加えて、fork の rev を GitHub から取れることの確かめ(`tools/check-fork-rev.py`。手元の cargo のキャッシュを使わずに fetch し、tree が手元と同じかを見る。ネットワークを使う)、third-party の確かめ、ホストのロックの確かめ(`tools/zeikos-lock-test.sh`)、依存の検査、musl の静的ビルドとテスト、SHA-256 |
 
 - 段は、`origin/main` との差のファイルごとに決め、いちばん上の段を選びます。
 - 案から変えたところ:code の段でも golden を動かします。golden は `cargo test` の中で 1 秒ほどで終わり、動かすかどうかを分けるほうが手間だからです。visual の段で増えるのは、golden の決まり(コミットの分け方)の確かめです。
@@ -67,7 +67,7 @@ push の後は、CI を待って確かめます。
 tools/ci-wait.sh
 ```
 
-- 引数が無ければ HEAD の、引数があればそのコミットの run を探して(`tools/ci-wait.sh 66104bd`、`tools/ci-wait.sh origin/main` など。手元に無いコミットは先に `git fetch`)、終わるまで待ちます。コミットを決めて push したとき(`git push origin <コミット>:main`)は、HEAD を動かさずに、そのコミットを渡せます。成功したらジョブごとの結果を出し、落ちたら終わりの値 1 と、記録の見方(`gh run view <run> --log-failed`)を出します。
+- 引数が無ければ HEAD の、引数があればそのコミットの run を探して(`tools/ci-wait.sh 66104bd`、`tools/ci-wait.sh origin/main` など。手元に無いコミットは先に `git fetch`)、終わるまで待ちます。コミットを決めて push したとき(`git push origin <コミット>:main`)は、HEAD を動かさずに、そのコミットを渡せます。見るのは push で動いた CI だけで、同じコミットの pull request の CI は見ません。run ができるまで 5 分待ちます。いくつかのコミットを 1 回で push すると、CI は先頭のコミットにだけ付くので、先頭を渡します。GitHub に無いコミットは、すぐに断ります。成功したらジョブごとの結果を出し、落ちたら終わりの値 1 と、記録の見方(`gh run view <run> --log-failed`)を出します。
 - 落ちたらすぐ直します。直せないときは revert して push し、CI が戻ったことを確かめてから報告します。
 
 ## git blame と言い換えのコミット
