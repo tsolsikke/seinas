@@ -4,6 +4,7 @@
 #
 # 使い方:
 #     tools/release-standalone.sh <タグ>   例: tools/release-standalone.sh v0.4.1
+#     tools/release-standalone.sh --before-push <タグ>   # push の前に試しに作る(release には使わない)
 #
 # できるもの(target/release-assets/<タグ>/ の下):
 #     seinas-standalone                            コンポジタの実行ファイル(tools/build-musl.sh の出力と同じもの。
@@ -23,7 +24,12 @@
 set -eu
 export LC_ALL=C
 
-tag=${1:?usage: tools/release-standalone.sh <tag>}
+before_push=false
+if [ "${1-}" = --before-push ]; then
+    before_push=true
+    shift
+fi
+tag=${1:?usage: tools/release-standalone.sh [--before-push] <tag>}
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 . tools/release-lib.sh
@@ -31,16 +37,21 @@ cd "$root"
 # 置く実行ファイル(パッケージの名前と、実行ファイルの名前が同じもの)。名前に空白は無い。
 programs="seinas-standalone seinas-taskbar seinas-wallpaper zeyes-min"
 
-# 作業ツリーに変更が無く、HEAD が push 済み(origin の main と同じ)であること。
-release_require_pushed
+# 作業ツリーに変更が無く、HEAD が push 済み(origin の main と同じ)であること。--before-push なら、変更が無いことだけ。
+if $before_push; then
+    release_require_clean
+else
+    release_require_pushed
+fi
 commit=$(git rev-parse HEAD)
 
-# いつも同じ条件で作るため、musl向けの成果物を消してから作り直す(Cのライブラリも作り直す)。
+# いつも同じ条件で作るため、musl向けの成果物を消してから作り直す(Cのライブラリも作り直す。取ってあるソースは使う)。
 rm -rf target/x86_64-unknown-linux-musl target/musl-libs
 tools/build-musl.sh > /dev/null
 python3 tools/third-party.py --check > /dev/null
 
 out=target/release-assets/$tag
+release_keep_sums "$out"
 rm -rf "$out"
 mkdir -p "$out"
 assets=""
@@ -79,7 +90,7 @@ ZeikOS の上で Seinas のコンポジタ・タスクバー・壁紙を動か�
 - \`seinas-wallpaper\`:Seinas の壁紙(シェルの部品)です。シェルの部品のためのソケットへつなぎ、画面の全体の背景を描きます。同梱の壁紙(\`seinas-wallpapers-$tag.tar.gz\`)を \`/usr/share/seinas/wallpapers\` に置くと、それを出します。無ければ色だけです。
 - \`zeyes-min\`:目玉のウィンドウを 1 つ出す、最小の Wayland のクライアントです(ふだんのソケットへつなぐ)。
 
-どちらも x86-64 の Linux 向けに、musl で静的にリンクした PIE で、共有ライブラリに依存しません。
+どれも x86-64 の Linux 向けに、musl で静的にリンクした PIE で、共有ライブラリに依存しません。
 ZeikOS 側の仕組みに合わせた変更は入れていません(Linux のプログラムをそのまま動かします)。
 起動のしかたと置くファイルは、リポジトリの \`docs/standalone.md\` の「ZeikOS の上で起動する」にあります。
 
@@ -115,6 +126,13 @@ NOTES
 echo "できたもの($out):"
 cat "$out/SHA256SUMS"
 echo
+release_compare_sums "$out"
+release_compare_doc "$out" docs/standalone.md
+echo
+if $before_push; then
+    echo "push の前に作ったものです。release には、push の後に --before-push なしで作り直したものを使ってください。"
+    exit 0
+fi
 echo "releaseを作るには、次を実行してください(タグは、このコミットに付きます):"
 files=""
 for asset in $assets; do

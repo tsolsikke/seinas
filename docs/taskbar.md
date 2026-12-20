@@ -21,7 +21,7 @@ WAYLAND_DISPLAY=seinas-0-shell cargo run --locked -p seinas-taskbar
 | `--round-trip-timeout MS` | つないだ後の最初の往復の答えを待つ期限(ミリ秒。既定は 30000)。下の「起動の順序」。テストで短くするためのもの |
 | `--fixed-time SECONDS` | 時計を、この UNIX 時刻に止める(正解の画像を取るためのもの。時計のタイマーを起こさない)。ログに `the clock is fixed at <秒> seconds` |
 
-アプリのアイコンは、データの置き場(`XDG_DATA_HOME`・`XDG_DATA_DIRS`)と `HOME` の `.icons` から探します(下の「アイコン」)。
+アプリのアイコンは、データの置き場(`XDG_DATA_HOME`・`XDG_DATA_DIRS`)から探します(下の「アイコン」)。
 
 ## 起動の順序
 
@@ -81,7 +81,7 @@ WAYLAND_DISPLAY=seinas-0-shell cargo run --locked -p seinas-taskbar
 
 ### アイコン
 
-- app_id から、`.desktop` のファイル(データの置き場の各々の `applications/<app_id>.desktop`)の `Icon` を読み、アイコンのテーマ(hicolor の `<大きさ>x<大きさ>/apps/<名前>.png`。`$HOME/.icons` とデータの置き場の各々の `icons`)と `pixmaps` から PNG を探します。`.desktop` が無ければ、app_id そのものを名前にして探します。大きさは 24 を先に、無ければ大きいもの、それも無ければ小さいものを使い、24 × 24 に収めます(縦横の比を保って中央)。
+- app_id から、`.desktop` のファイル(データの置き場の各々の `applications/<app_id>.desktop`)の `Icon` を読み、アイコンのテーマ(hicolor の `<大きさ>x<大きさ>/apps/<名前>.png`。データの置き場の各々の `icons`。`$HOME/.icons` は見ない)と `pixmaps` から PNG を探します。`.desktop` が無ければ、app_id そのものを名前にして探します。大きさは 24 を先に、無ければ大きいもの、それも無ければ小さいものを使い、24 × 24 に収めます(縦横の比を保って中央)。
 - 読むのは PNG だけです(SVG は読まない)。読むのは、データの置き場のファイルだけで、`.desktop` に絶対パスが書いてあっても、データの置き場の外は読みません。読む前に、ファイルの大きさ(1 MiB まで)と、画像の幅・高さ(512 まで)を確かめます(`docs/adr/0007-png-for-app-icons.md`)。app_id は、パスの 1 つの部分としてだけ使い(`/` か `..` を含むものは使わない)、`.desktop` とアイコンは、待たない形で開いてから普通のファイルかを確かめて読みます(FIFO などで止まらない。`docs/ui-spec.md` の「アプリのアイコン」)。
 - 見つからない・上限を越える・読めないときは、既定のアイコン(角の丸い四角の上の端に、タイトルバーの形の横の帯を付けた、自作の絵柄)にします。
 - アイコンは、app_id ごとに 1 回だけ探して読み、覚えて使い回します。ログに、次のどれかを 1 回出します。

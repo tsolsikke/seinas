@@ -3,6 +3,7 @@
 #
 # 使い方:
 #     tools/release-fbdev.sh <タグ>        例: tools/release-fbdev.sh v0.1.0
+#     tools/release-fbdev.sh --before-push <タグ>   # push の前に試しに作る(release には使わない)
 #
 # できるもの(target/release-assets/<タグ>/ の下):
 #     seinas-fbdev                                 実行ファイル(musl向けの静的PIE)
@@ -16,16 +17,25 @@
 set -eu
 export LC_ALL=C
 
-tag=${1:?usage: tools/release-fbdev.sh <tag>}
+before_push=false
+if [ "${1-}" = --before-push ]; then
+    before_push=true
+    shift
+fi
+tag=${1:?usage: tools/release-fbdev.sh [--before-push] <tag>}
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 . tools/release-lib.sh
 
-# 作業ツリーに変更が無く、HEAD が push 済み(origin の main と同じ)であること。
-release_require_pushed
+# 作業ツリーに変更が無く、HEAD が push 済み(origin の main と同じ)であること。--before-push なら、変更が無いことだけ。
+if $before_push; then
+    release_require_clean
+else
+    release_require_pushed
+fi
 commit=$(git rev-parse HEAD)
 
-# いつも同じ条件で作るため、musl向けの成果物を消してから作り直す(Cのライブラリも作り直す)。
+# いつも同じ条件で作るため、musl向けの成果物を消してから作り直す(Cのライブラリも作り直す。取ってあるソースは使う)。
 rm -rf target/x86_64-unknown-linux-musl target/musl-libs
 tools/build-musl.sh > /dev/null
 binary=target/x86_64-unknown-linux-musl/release/seinas-fbdev
@@ -33,6 +43,7 @@ tools/elf-report.sh "$binary" > /dev/null
 python3 tools/third-party.py --check > /dev/null
 
 out=target/release-assets/$tag
+release_keep_sums "$out"
 rm -rf "$out"
 mkdir -p "$out"
 cp "$binary" "$out/seinas-fbdev"
@@ -79,5 +90,11 @@ NOTES
 echo "できたもの($out):"
 cat "$out/SHA256SUMS"
 echo
+release_compare_sums "$out"
+echo
+if $before_push; then
+    echo "push の前に作ったものです。release には、push の後に --before-push なしで作り直したものを使ってください。"
+    exit 0
+fi
 echo "releaseを作るには、次を実行してください(タグは、このコミットに付きます):"
 echo "  gh release create $tag --target $commit --title \"seinas-fbdev $tag\" --notes-file $out/NOTES.md $out/seinas-fbdev $out/$notices.tar.gz $out/SHA256SUMS"

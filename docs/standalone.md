@@ -182,7 +182,7 @@ v0.4.0 と同じです(下)。v0.4.1 で変わるのは、`.desktop` とアイ�
 
 v0.3.0(コンポジタとタスクバー)で要ったもの(`ppoll`・`poll`・`clock_gettime(CLOCK_REALTIME)`・`clock_nanosleep(CLOCK_MONOTONIC)`。`docs/zeikos-requirements.md`、`docs/taskbar.md` の「ZeikOS の上で動かすときの前提」)に加えて、壁紙と zeyes-min をつなぐと、次のものが要ります。数は、上の strace(1280x800)で確かめた値です。
 
-- 共有メモリー:クライアントごとに pool の memfd が 1 つ。タスクバー 256,000 → 512,000 バイト(`ftruncate` 2 回)、壁紙 1,920,000 → 4,096,000 バイト(`ftruncate` 2 回)、zeyes-min 614,400 バイト(1 回)。コンポジタは memfd を作りません(キーボードが無いので keymap も無い)。zeikos の 5d3b9f39 の `kernel/src/shm.rs` の上限(1 つ 4096 ページ = 16 MiB、全体で 16,384 ページ = 64 MiB、16 個まで)に収まります。`docs/zeikos-requirements.md` の memfd の行(2 つまで、8 ページ)は 10/21 の値で、古くなっています。
+- 共有メモリー:クライアントごとに pool の memfd が 1 つ。タスクバー 256,000 → 512,000 バイト(`ftruncate` 2 回)、壁紙 1,920,000 → 4,096,000 バイト(`ftruncate` 2 回)、zeyes-min 614,400 バイト(1 回)。コンポジタは memfd を作りません(キーボードが無いので keymap も無い)。zeikos の 5d3b9f39 の `kernel/src/shm.rs` の上限(1 つ 4096 ページ = 16 MiB、全体で 16,384 ページ = 64 MiB、16 個まで)に収まります。上限の値は `docs/zeikos-requirements.md` の memfd の行にもあります。
 - fd:コンポジタは、`--no-ime-socket` でクライアント 0 のとき 13 本(ZeikOS の上で /dev/fb0 を含む)、クライアント 1 つにつき 2 本(接続のソケットと pool の memfd)増えるので、3 つで 19 本です(上限 32)。
 - 壁紙は、同梱の壁紙のファイルを `open`・`fstat`・`read` で読みます(1,729,376 バイト)。
 - zeyes-min は、ふだんのソケット(`/tmp/seinas/s.sock`)へつなぎます。壁紙とタスクバーは、シェルの部品のためのソケットです。

@@ -24,26 +24,63 @@ ZeikOS の CI は pixman の musl 向けのライブラリを作れないので�
 
 ## 手順
 
-0. release するコミットを決めたら、push の前に、次の 2 つを確かめます(C2S2 の、CPU の少ない CI でだけ落ちたテストを受けて。道具にはせず、手で行う)。
-   - `git worktree add --detach <ディレクトリ> <コミット>` で、コミットだけを取り出した木を作り、その中で `tools/pre-push.sh`(full の段)を回します。手元の作業ツリーの、コミットしていないファイルに頼っていないことを確かめるためです。木は、終わったら `git worktree remove` で消します。
-   - 前の release から変えた所のテストのファイルを、`taskset -c 0,1` で CPU を 2 つに絞り、10 回ほど繰り返します(例:`for i in $(seq 10); do taskset -c 0,1 cargo test --locked -p seinas-standalone --test <ファイル>; done`。`tools/zeikos-lock.sh` で包む)。
-1. `main` を最新にして push し、作業ツリーに変更が無いことを確かめます(スクリプトも、作業ツリーと、HEAD が origin の `main` と同じことを確かめ、違えば止まります)。
+### push の前
+
+release するコミットを決めたら、push の前に、次を確かめます(C2S2 の、CPU の少ない CI でだけ落ちたテストを受けて)。
+
+1. コミットだけを取り出した木を作り、その中で full の段を回します。手元の作業ツリーの、コミットしていないファイルに頼っていないことを確かめるためです。新しい木には `target/` が無いので、テストが使うフォントを先に取ります(無いと、テストが `the fonts are missing` で落ちる)。段は差分で決まるので、`--tier full` を付けます。
+
+```bash
+git worktree add --detach <ディレクトリ> <コミット>
+cd <ディレクトリ>
+tools/fetch-fonts.sh
+tools/pre-push.sh --tier full
+```
+
+2. 前の release から変えた所のテストのファイルを、CPU を 2 つに絞り、10 回ほど繰り返します。
+
+```bash
+tools/zeikos-lock.sh sh -c 'for i in $(seq 10); do taskset -c 0,1 cargo test --locked -p seinas-standalone --test <ファイル> || exit 1; done'
+```
+
+3. 同じ木で、アセットを試しに 2 回作ります。`--before-push` は、HEAD が push 済みかを見ない形です(変更の無いことは見る)。2 回目の終わりに `SHA256SUMS:前に作ったものと同じ` と出れば、再現可能なビルドになっています(下の「再現可能なビルド」。前の `SHA256SUMS` は、スクリプトが `target/release-assets/<タグ>.SHA256SUMS.previous` に取っておく)。文書に SHA-256 の表を書くとき(`docs/standalone.md`)は、この値を書きます。
+
+```bash
+tools/release-standalone.sh --before-push v0.4.2
+```
+
+4. 木は、終わったら `git worktree remove <ディレクトリ>` で消します。
+
+### push と CI
+
+1. `Cargo.toml` の `[patch.crates-io]` の rev を変えたときは、**Smithay の fork を先に push します**。fork の rev が GitHub に無いまま Seinas を push すると、手元は cargo のキャッシュで通り、CI だけが落ちます。`python3 tools/check-fork-rev.py` が、rev を GitHub から取れることを確かめます(full の段にも入っている)。
+2. Seinas を push し、CI の成功を確かめます。
+
+```bash
+git push origin <コミット>:main
+tools/ci-wait.sh <コミット>
+```
+
+### アセットと release
+
+1. release するコミットを取り出し、作業ツリーに変更が無いことを確かめます(スクリプトも、作業ツリーと、HEAD が origin の `main` と同じことを確かめ、違えば止まります)。
 2. アセットを作ります。musl 向けの成果物(C のライブラリを含む)を消してから作り直すので、数分かかります。
 
 ```bash
 tools/release-fbdev.sh v0.1.0
 ```
 
-   できるものは `target/release-assets/v0.1.0/` の下です。終わりに、SHA-256 と、release を作るコマンドが表示されます。
+   できるものは `target/release-assets/v0.1.0/` の下です。終わりに、SHA-256、前に作ったものとの見比べ、release を作るコマンドが表示されます。`tools/release-standalone.sh` は、`docs/standalone.md` の表との見比べ(`SHA256SUMS:docs/standalone.md の表と同じ`)も出します。
 
-3. 再現可能なビルドになっていることを確かめます。もう一度 2 を実行し、`SHA256SUMS` が同じになることを見ます(下の「再現可能なビルド」)。
-4. 表示されたコマンドで release を作ります。タグは、そのコミットに付きます。
+3. 表示されたコマンドで release を作ります。タグは、そのコミットに付きます。
 
 ```bash
 gh release create v0.1.0 --target <コミット> --title "seinas-fbdev v0.1.0" --notes-file target/release-assets/v0.1.0/NOTES.md target/release-assets/v0.1.0/seinas-fbdev target/release-assets/v0.1.0/seinas-fbdev-v0.1.0-third-party.tar.gz target/release-assets/v0.1.0/SHA256SUMS
 ```
 
-5. できた release のページで、置いたファイルと SHA-256 を確かめます。
+   先に `git tag -a` でタグを付けて push し、ブラウザで release を作る形でもかまいません。そのときも、タグは、アセットを作ったコミットに付けます。
+
+4. できた release のページで、置いたファイルと SHA-256 を確かめます。
 
 ```bash
 gh release view v0.1.0
@@ -53,11 +90,11 @@ gh release view v0.1.0
 
 `tools/release-fbdev.sh` は、次を順に行います。
 
-1. 作業ツリーに変更が無く、HEAD が origin の `main` と同じ(push 済み)であることを確かめ、コミットのハッシュを控える。release のタグは GitHub にあるコミットに付くので、push する前のコミットからは作らない(`git ls-remote` で読むだけで、GitHub には書かない)。
-2. `target/x86_64-unknown-linux-musl` と `target/musl-libs` を消し、`tools/build-musl.sh` で作り直す(`docs/musl-static.md`)。
+1. 作業ツリーに変更が無く、HEAD が origin の `main` と同じ(push 済み。`--before-push` なら、これは見ない)であることを確かめ、コミットのハッシュを控える。release のタグは GitHub にあるコミットに付くので、push する前のコミットからは作らない(`git ls-remote` で読むだけで、GitHub には書かない)。
+2. `target/x86_64-unknown-linux-musl` と `target/musl-libs` を消し、`tools/build-musl.sh` で作り直す(`docs/musl-static.md`。C のライブラリのソースは、`target/musl-src` に取ってあれば、SHA-256 を確かめて使う)。
 3. `tools/elf-report.sh` で、静的 PIE であることを確かめる。`tools/third-party.py --check` で、ライセンス文の置き場が最新であることを確かめる。
 4. `tools/release-notices.py` で、`seinas-fbdev` に入る第三者のライセンス文を集め、アーカイブにする。
-5. `SHA256SUMS` と `NOTES.md` を作る。
+5. `SHA256SUMS` と `NOTES.md` を作り、前に作った `SHA256SUMS` と見比べた結果を書く。
 
 `tools/release-notices.py` は、次のものを集めます。
 
@@ -125,7 +162,7 @@ ZeikOS の上で Seinas のコンポジタ・タスクバー・壁紙を動か�
 | `SHA256SUMS` | 上の9つの SHA-256 |
 
 ```bash
-tools/release-standalone.sh v0.4.0
+tools/release-standalone.sh v0.4.2
 ```
 
 - 第三者のライセンス文は、実行ファイルごとに集めます(`tools/release-notices.py`)。タスクバーには、pixman と libxkbcommon は入りません(Rust のクレートと musl、Rust の標準ライブラリと libunwind)。
