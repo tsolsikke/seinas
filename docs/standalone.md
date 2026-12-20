@@ -95,21 +95,21 @@ ZeikOS の上では、release の `seinas-standalone`(コンポジタ)・`seinas
 - 起動の順序:壁紙と zeyes-min も、タスクバーと同じく、コンポジタより先に起こされたら、ソケットができるまで 100 ms ごとに 30 秒まで試し直してつなぎます(`crates/seinas-connect`)。
 - 直したもの:修飾キーと右のボタンで始めたサイズ変更が、右のボタンを離しても終わらなかった。入れ子の Seinas が、応答なしの印を付けた後に再描画しなかった。IME の古い応答を新しい入力先へ適用していた。ポップアップに frame コールバックを返していなかった。ポップアップの grab の間に離したボタンを、Seinas の操作に伝えていなかった。
 
-### 置くファイル(v0.4.1)
+### 置くファイル(v0.4.2)
 
-release `v0.4.1` の成果物です。大きさと SHA-256 は、release の `SHA256SUMS` と同じになるはずのものです(2026-11-30 に、`4bf707d` を取り出した worktree で、push の確かめを外した `tools/release-standalone.sh v0.4.1` を動かして作った。実行ファイルは、ソースと Rust と Cargo.lock が同じなら同じバイトになる(`docs/release.md` の「再現可能なビルド」)。その後のコミットは文書だけ)。release を作ったら、`SHA256SUMS` と見比べてください。
+release `v0.4.2` の成果物です。大きさと SHA-256 は、release の `SHA256SUMS` と同じになるはずのものです(2026-12-20 に、`fb312c5` を取り出した木で、`tools/release-standalone.sh --before-push v0.4.2` で作った。実行ファイルは、ソースと Rust と Cargo.lock が同じなら同じバイトになる(`docs/release.md` の「再現可能なビルド」)。その後のコミットは文書だけ)。release を作るときに、スクリプトがこの表と見比べます。
 
 | release の上の名前 | 置き場(ZeikOS のイメージ。例) | 大きさ(バイト) | SHA-256 |
 | --- | --- | --- | --- |
-| `seinas-standalone` | `/bin/linux/seinas-standalone` | 9,813,040 | `490ffa21c9aeda606fd72a26385256f7b7ce45068af39a543687df873a0b9d7f` |
-| `seinas-standalone-v0.4.1-third-party.tar.gz` | 実行ファイルと一緒に(第三者のライセンス文と著作権表示) | 71,580 | `0109fc6fd653279dbd3e03796927aa0897ffde6cb53e5f9c12f1db5cd3a3693d` |
-| `seinas-taskbar` | `/bin/linux/seinas-taskbar` | 5,549,304 | `c1313d683b8489e5165b9159587909fc83e55c8669e2509d582d6737c6f358ea` |
-| `seinas-taskbar-v0.4.1-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 63,120 | `5ba3c9476ead757c3f8b0d4869ade9eb01b6418e3335c12cd1d148dcd6b8bb71` |
-| `seinas-wallpaper` | `/bin/linux/seinas-wallpaper` | 1,724,720 | `6859061b1c3fdfc9eeb4028e16631e86c5872e46862dd5cfafb27b614b139202` |
-| `seinas-wallpaper-v0.4.1-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 36,135 | `55a2f50a5c9a56f2f098a869afb786dc94b8234b443ad0c602954bd8b378465e` |
-| `zeyes-min` | `/bin/linux/zeyes-min` | 1,753,480 | `e02847bce7a9f9a77f9260012f5e652cab2b68e077ea39d3a9cd9564bf2e027b` |
-| `zeyes-min-v0.4.1-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 32,042 | `957a43627f9dff00a716def4eb32dbf221c997a04d8c72f8645ee81be559c285` |
-| `seinas-wallpapers-v0.4.1.tar.gz` | 開いて、中の 4 つを `/usr/share/seinas/wallpapers/` に(下の「同梱の壁紙」) | 2,208,866 | `4cb11e4054bb23491dc35b7fb0f212869c342ff05c5bfd506df216f0a572099b` |
+| `seinas-standalone` | `/bin/linux/seinas-standalone` | 9,823,600 | `89c43250d9d6f3e3632e65969b7549b4c73b3c8d47bf14a7106168c3a9699bf8` |
+| `seinas-standalone-v0.4.2-third-party.tar.gz` | 実行ファイルと一緒に(第三者のライセンス文と著作権表示) | 71,581 | `55c828147c121edbbd13e3da7c2e082bac177db780df42fa4a64f0a6d9f8f065` |
+| `seinas-taskbar` | `/bin/linux/seinas-taskbar` | 5,549,400 | `4f108f1e930a8af30b3d1cea66ff72fdf009c74191f54a736623716d0da66a2e` |
+| `seinas-taskbar-v0.4.2-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 63,119 | `ce3ac024be6171e499ebff5e4fe483eac02eba9a564e823cf58fd53827a6ff08` |
+| `seinas-wallpaper` | `/bin/linux/seinas-wallpaper` | 1,724,808 | `f0b18b51716f5c16c303a7115a39e7e6f3d9230a0b628866f4fdfa1873a4c022` |
+| `seinas-wallpaper-v0.4.2-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 36,132 | `44bc61e81f34e64063c3d300eb823299a680aedc2b7228f36603f3ec1a24e7f3` |
+| `zeyes-min` | `/bin/linux/zeyes-min` | 1,753,336 | `90cd3b6968048d4d708a41200b10c5476a8c22111a71c27a08661a87fac72980` |
+| `zeyes-min-v0.4.2-third-party.tar.gz` | 実行ファイルと一緒に(同上) | 32,041 | `3ff60c5ef48c1ebf892f68b17adb87f2ef948b19be60483e0549bfa98035ce22` |
+| `seinas-wallpapers-v0.4.2.tar.gz` | 開いて、中の 4 つを `/usr/share/seinas/wallpapers/` に(下の「同梱の壁紙」) | 2,208,865 | `a6768e7450117862e9b991a7a64f05b674c3853c17125bcca8bd42b7759bcd78` |
 
 - 置き場の名前は、v0.2.0・v0.3.0 と同じく、ZeikOS の側が決めます(上の表の置き場は、v0.3.0 の `/bin/linux/` に合わせた例)。取り込みは ZeikOS の側が行います。
 - ZeikOS は、ext2 の二重間接ブロックまで読み(2026-10-19 から。4 KiB のブロックで約 4 GiB までのファイル)、実行ファイルは 16 MiB まで受けます(`kernel/src/syscall.rs` の `MAX_EXECUTABLE_SIZE`。ZeikOS の CC の調べを、zeikos の 7eb04c3c のソースで確かめた)。4 MiB を越える実行ファイル(コンポジタとタスクバー)も、そのまま置けます。どの実行ファイルも 16 MiB より小さい(上の表)。
@@ -117,7 +117,7 @@ release `v0.4.1` の成果物です。大きさと SHA-256 は、release の `SH
 
 #### 同梱の壁紙
 
-- `seinas-wallpapers-v0.4.1.tar.gz` を開くと、`seinas-wallpapers-v0.4.1/` の下に `torch-16x9.png`(1,729,376 バイト)、`torch-4x3.png`(474,583 バイト)、`LICENSE`、`README.md` があります。この 4 つを `/usr/share/seinas/wallpapers/` に置きます。
+- `seinas-wallpapers-v0.4.2.tar.gz` を開くと、`seinas-wallpapers-v0.4.2/` の下に `torch-16x9.png`(1,729,376 バイト)、`torch-4x3.png`(474,583 バイト)、`LICENSE`、`README.md` があります。この 4 つを `/usr/share/seinas/wallpapers/` に置きます。
 - 壁紙は、既定で `XDG_DATA_DIRS` の各々の下の `seinas/wallpapers` を探し、`XDG_DATA_DIRS` が無ければ `/usr/local/share` と `/usr/share` の下を探します(どれも絶対パス)。なので、`/usr/share/seinas/wallpapers/` に置けば、環境変数は要りません。`XDG_DATA_DIRS` を別の値にしているときは、その下に置くか、`SEINAS_WALLPAPERS=/usr/share/seinas/wallpapers` を渡します(`SEINAS_WALLPAPERS` が、いちばん先に探す置き場)。
 - ZeikOS 向けに縮めた画像は要りません(ZeikOS は 4 MiB を越えるファイルも読むが、2 枚とも、もともと 4 MiB より小さい)。1280x800 の画面では、比のいちばん近い `torch-16x9.png`(1920x1080)を読み、塗りつぶし(左右が約 10% 切れる)で出します。読んでから縮めるまでの間、約 8.3 MB(1920x1080 × 4 バイト)をメモリーに置きます。
 - 壁紙の共有メモリーは、出力の大きさ(1280x800 で 4,096,000 バイト)です。今の ZeikOS の memfd(1 つ 4096 ページ = 16 MiB、全体で 16,384 ページ、16 個まで。zeikos の `kernel/src/shm.rs`)に収まります。
