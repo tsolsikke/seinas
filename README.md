@@ -25,6 +25,7 @@ Seinasは、ZeikOS向けのWaylandコンポジタです。
 | `docs/render-boundary.md` | 共通のレンダラーとバックエンドの境界の決まり |
 | `docs/standalone.md` | フロントエンドとfbdevを組み合わせた構成の、動かし方、描く時機、使うシステムコール |
 | `docs/window-placement.md` | ウィンドウの重ね方と置き方の決まり |
+| `docs/input.md` | ZeikOS の入力の道(Seinas の側):キーボードとマウスの装置の読み方、欠けたイベントの扱い、終わらせるキー、LED の決まりと、要りものの一覧(まだ実装していない) |
 | `docs/demo-c1s3.md` | C1S3 の機能を、入れ子の構成で 1 回の起動でまとめて確かめる手順(`tools/demo-c1s3.sh` とチェックリスト) |
 | `docs/config.md` | 設定のファイルの一覧と、`seinas.conf`(ウィンドウの切り替えのキー)の書き方、届いたキーの確かめ方(`--log-keys`) |
 | `docs/ime.md` | IME の道(見せる global、キーの道、IME の復旧(接続断と緊急解除)、文字の受け渡し、フォーカス、候補ウィンドウ、IME を 1 つに限ること)と、テスト用の IME での試し方 |

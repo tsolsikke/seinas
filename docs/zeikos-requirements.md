@@ -106,7 +106,7 @@ Seinas の構成(seinas・seinas-standalone・seinas-taskbar・zeyes-min)が Zei
 | 要るもの | 使う構成 | ZeikOS | 根拠 | 備考 | まとまり |
 | --- | --- | --- | --- | --- | --- |
 | /dev/fb0 の open・ioctl(FBIOGET_VSCREENINFO・FSCREENINFO)・mmap | S(fbdev の構成) | 有る | `open_screen_from_ring3` 1531 行、`screen_ioctl_from_ring3` 1605 行、`mmap_screen_from_ring3` 1698 行 | 前面のプロセスだけが開ける | — |
-| キーボードとポインター | S | 一部 | ZeikOS だけの `SYS_OPEN_INPUT`(`open_input_from_ring3` 1437 行) | PS/2 のキーボードだけ(Linux の input_event)。/dev/input/event* のパスとマウスは無い。Seinas の側も、seinas-standalone はまだ装置から入力を読まない | 新しい課題の候補(両方の側) |
+| キーボードとポインター | S | 一部 | ZeikOS だけの `SYS_OPEN_INPUT`(`open_input_from_ring3` 1437 行) | PS/2 のキーボードだけ(Linux の input_event)。/dev/input/event* のパスとマウスは無い。Seinas の側も、seinas-standalone はまだ装置から入力を読まない(決まりは `docs/input.md`) | 新しい課題の候補(両方の側) |
 
 ### 数の要約
 
@@ -220,7 +220,7 @@ ZeikOS の側に、epoll・eventfd・timerfd、待たない形のソケット、
 7. シグナルの配送(SIGBUS の同期的な配送、rt_sigreturn。shm の縮小のときだけ要る)。
 8. clock_gettime の CLOCK_REALTIME(タスクバーの時計)。2026-10-21 の時点で入った(zeikos の ADR-0090)。
 9. faccessat2(xkbcommon)。
-10. 入力の装置(マウスと、Linux の /dev/input/event* の形)。Seinas の側の、seinas-standalone が装置から入力を読む作りと合わせて決める。
+10. 入力の装置(マウスと、Linux の /dev/input/event* の形)。Seinas の側の決まりと、要るもの(ioctl、LED を書く口、終わったときのクリーンアップ)の一覧は、`docs/input.md` にある(2026-12-20)。
 11. pread64(入れ子の構成だけ。低い)。
 12. IME の道:`$XDG_RUNTIME_DIR` の O_TMPFILE の一時ファイル(Smithay が IME の grab へ keymap を渡す形)と、クライアントから受け取った memfd でない fd の mmap。プロセスは IME の 1 本が増える(上の 5)。
 13. 1 プロセスの fd の数。2026-10-23 の時点で、16 から 32 になった(zeikos の ADR-0091)。コンポジタは、タスクバーが 1 つつながって 17 本(`--no-ime-socket` で 15 本。上の「fd の種類」)。
