@@ -12,7 +12,7 @@ tools/build-musl.sh
 
 この1つで、次の順に進みます。
 
-1. `tools/build-musl-libs.sh` が、pixmanとlibxkbcommonのソースを取り、musl向けの静的ライブラリを `target/musl-libs/lib/` に作る(すでにあれば飛ばす)。
+1. `tools/build-musl-libs.sh` が、pixmanとlibxkbcommonのソースを取り、musl向けの静的ライブラリを `target/musl-libs/lib/` に作る(すでにあれば飛ばす)。取ったソースは `target/musl-src/` に置き、次からは SHA-256 を確かめて使う。配布元は 2 つ以上あり、上から順に試す(CI で、配布元につながらずに落ちたことが 3 回あるため。CI は `target/musl-src/` をキャッシュする)。`--fetch-only` を付けると、ソースを取るだけで終わる。
 2. `cargo build --release --locked --target x86_64-unknown-linux-musl` で、seinasとzeyes-minを作る。
 3. `tools/elf-report.sh` で、静的PIEになっていることを確かめる。
 4. 実行ファイルと `LICENSE`、`THIRD-PARTY/` を `target/dist/seinas-musl/` にまとめる。

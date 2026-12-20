@@ -83,6 +83,13 @@ jobs:
           key: fonts-${{ hashFiles('tools/fetch-fonts.sh') }}
       - name: フォントを取得する(テストと配布物が使う)
         run: tools/fetch-fonts.sh
+      # C のライブラリのソースも、キャッシュに入れておく(配布元につながらず、CI が落ちたことが 3 回ある)。
+      # キャッシュから戻したファイルも、スクリプトがSHA-256を確かめ、合わなければ取り直す。
+      - name: Cのライブラリのソースのキャッシュ
+        uses: actions/cache@v6
+        with:
+          path: target/musl-src
+          key: musl-src-${{ hashFiles('tools/build-musl-libs.sh') }}
       - name: 静的ビルド(Cのライブラリもソースから作る)
         run: tools/build-musl.sh
       - name: ELFの記録
