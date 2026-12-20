@@ -20,15 +20,18 @@ use std::{
 
 pub use smithay;
 
+pub mod counts;
 mod data_device;
 mod decoration;
 mod foreign_toplevel;
 mod frame;
 pub mod geometry;
+mod hidden;
 mod ime;
 mod ime_popup;
 mod interaction;
 mod key_binding;
+mod picture;
 mod ping;
 mod popup;
 mod resize;
@@ -134,7 +137,10 @@ use smithay::{
 };
 use tracing::{error, info, warn};
 
+use counts::ClientCounts;
 use geometry::{Point, PointF, Rect, Size};
+use hidden::{Covers, Extent};
+use picture::PictureElement;
 
 /// フォントの置き場を指定する環境変数。
 pub const FONTS_ENV: &str = "SEINAS_FONTS";
@@ -211,7 +217,7 @@ impl Default for KeyboardConfig {
     }
 }
 
-pub use frame::{border_elements, BorderCorners, ClippedSurface, Shadow};
+pub use frame::{border_elements, BorderCorners, ClippedSurface, Shadows};
 pub use seinas_icons::IconCache;
 
 render_elements! {
@@ -220,7 +226,8 @@ render_elements! {
     pub WindowElement<=PixmanRenderer>;
     Surface=WaylandSurfaceRenderElement<PixmanRenderer>,
     Clipped=ClippedSurface,
-    TitleBar=MemoryRenderBufferRenderElement<PixmanRenderer>,
+    Picture=PictureElement,
+    Memory=MemoryRenderBufferRenderElement<PixmanRenderer>,
     Mark=SolidColorRenderElement,
 }
 
@@ -242,7 +249,11 @@ pub struct Frontend<D: SeatHandler> {
     /// ポップアップ(xdg_popup)を追う。置き方と描く順に使う(`popup.rs`)。
     pub popups: PopupManager,
     /// クライアントごとの、消されていない xdg_popup の数(上限のため)。
-    pub popup_counts: popup::PopupCounts,
+    pub popup_counts: ClientCounts,
+    /// クライアントごとの、消されていない xdg_toplevel の数(上限のため)。
+    pub window_counts: ClientCounts,
+    /// そのうち、飾りを Seinas が描くと答えたもの(上限のため。ウィンドウが消えるまで数える)。
+    pub decorated_counts: ClientCounts,
     /// grab したポップアップの連なり。grab の間は、いちばん上のポップアップにキーボードのフォーカスを付ける。
     pub popup_grab: Option<popup::PopupGrabChain>,
     /// 押したときにキーボードのフォーカスを受けた layer surface(keyboard_interactivity が on_demand のもの)。
@@ -296,14 +307,14 @@ pub struct Frontend<D: SeatHandler> {
     pub windows: Stack<ToplevelSurface>,
     /// タイトルを描くもの。
     pub text: TextPainter,
-    /// 作ったタイトルバーの絵。ウィンドウ(の画面)ごとに覚えておく。
+    /// 作ったタイトルバーの絵。ウィンドウ(の画面)ごとに覚えておく。画面に見えるウィンドウのものだけを持つ。
     pub title_bars: HashMap<ObjectId, TitleBar>,
     /// アプリのアイコン(タイトルバーの左)。app_id ごとに 1 回だけ探して読む(`seinas-icons`。ADR 0007)。
     pub icons: IconCache,
     /// 枠の角の絵(activated のウィンドウと、そうでないもの)。
     pub frame_corners: (BorderCorners, BorderCorners),
-    /// 作った影の絵。ウィンドウ(の画面)ごとに覚えておき、大きさが変わったときだけ作り直す。
-    pub shadows: HashMap<ObjectId, Shadow>,
+    /// 影の絵。全部のウィンドウで同じものを使う。
+    pub shadows: Shadows,
     /// 最初の絵を出した(開いた)ウィンドウ(の画面)。開いた大きさが使える範囲に収まるかを、1 回だけ見るのに使う。
     pub opened: HashSet<ObjectId>,
     /// ポインターでの操作(動かす、閉じる、サイズ変更)の状態。
@@ -514,7 +525,8 @@ impl<D: FrontendHost> Frontend<D> {
         self.windows
             .remove(|window| window.wl_surface() == toplevel.wl_surface());
         self.title_bars.remove(&toplevel.wl_surface().id());
-        self.shadows.remove(&toplevel.wl_surface().id());
+        self.window_counts.remove(toplevel.xdg_toplevel());
+        self.decorated_counts.remove(toplevel.xdg_toplevel());
         self.opened.remove(&toplevel.wl_surface().id());
         self.forget_closed_candidates();
         self.pings.forget(|client| !client.alive());
@@ -1204,7 +1216,7 @@ impl<D: FrontendHost> Frontend<D> {
             );
         }
         // 切り替えの一覧は、アイコンのほかの全部より手前に描く。
-        elements.extend(self.switcher_element(renderer).map(WindowElement::TitleBar));
+        elements.extend(self.switcher_element(renderer).map(WindowElement::Memory));
         elements.extend(self.layer_elements(renderer, &[Layer::Overlay]));
         if let Some((surface, location)) = self.ime_popup() {
             elements.extend(
@@ -1226,6 +1238,9 @@ impl<D: FrontendHost> Frontend<D> {
             elements.extend(self.maximize_mark_elements().map(WindowElement::Mark));
         }
         let measure = self.measure();
+        let screen = self.size;
+        let mut covers = Covers::new(screen);
+        let mut shown: HashSet<ObjectId> = HashSet::new();
         // 最小化しているウィンドウは描かない(Alt+Tab の候補として見せているものは描く)。
         for (window, active) in self.windows.iter_shown() {
             let surface = window.item.wl_surface();
@@ -1253,6 +1268,15 @@ impl<D: FrontendHost> Frontend<D> {
                     .map(WindowElement::Surface),
                 );
             }
+            // 画面に見えないウィンドウは描かず、飾りの絵も持たない(`hidden.rs`)。
+            let rounded = shape.bar > 0 && !window.is_maximized();
+            if covers.hides(drawn_extent(surface, outer, location, rounded)) {
+                continue;
+            }
+            if content_is_opaque(surface, shape) {
+                covers.add(opaque_extent(outer, rounded));
+            }
+            shown.insert(surface.id());
             let surfaces = render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<_>>(
                 renderer,
                 surface,
@@ -1293,9 +1317,11 @@ impl<D: FrontendHost> Frontend<D> {
                 .title_bars
                 .entry(surface.id())
                 .and_modify(|bar| {
-                    if !bar.matches(&text, content.w, active, look, &app_id) {
+                    if !bar.matches(screen.w, &text, content.w, active, look, &app_id) {
                         *bar = TitleBar::new(
+                            renderer,
                             &mut self.text,
+                            screen.w,
                             &text,
                             content.w,
                             active,
@@ -1307,7 +1333,9 @@ impl<D: FrontendHost> Frontend<D> {
                 })
                 .or_insert_with(|| {
                     TitleBar::new(
+                        renderer,
                         &mut self.text,
+                        screen.w,
                         &text,
                         content.w,
                         active,
@@ -1316,10 +1344,9 @@ impl<D: FrontendHost> Frontend<D> {
                         icon,
                     )
                 });
-            elements.extend(
-                bar.element(renderer, window.location)
-                    .map(WindowElement::TitleBar),
-            );
+            let (pictures, fill) = bar.elements(window.location);
+            elements.extend(pictures.into_iter().map(WindowElement::Picture));
+            elements.extend(fill.map(|(rect, color)| WindowElement::Mark(solid(rect, color))));
             if window.is_maximized() {
                 // 最大化しているときは、角も枠も影も付けない。
                 elements.extend(surfaces.into_iter().map(WindowElement::Surface));
@@ -1337,38 +1364,20 @@ impl<D: FrontendHost> Frontend<D> {
                 (&self.frame_corners.1, INACTIVE_BORDER)
             };
             let (images, lines) = border_elements(renderer, outer, corners);
-            elements.extend(images.into_iter().map(WindowElement::TitleBar));
-            let [r, g, b] = color.map(|c| f32::from(c) / 255.0);
-            elements.extend(lines.into_iter().map(|[x, y, w, h]| {
-                WindowElement::Mark(SolidColorRenderElement::new(
-                    Id::new(),
-                    Rectangle::new((x, y).into(), (w, h).into()),
-                    0usize,
-                    Color32F::from([r, g, b, 1.0]),
-                    Kind::Unspecified,
-                ))
-            }));
-            // 影(枠の外側の矩形の大きさで、作って覚える)。
-            let (w, h) = (
-                outer.size.w + 2 * BORDER_WIDTH,
-                outer.size.h + 2 * BORDER_WIDTH,
-            );
-            let shadow = self
-                .shadows
-                .entry(surface.id())
-                .and_modify(|shadow| {
-                    if !shadow.matches(w, h) {
-                        *shadow = Shadow::new(w, h);
-                    }
-                })
-                .or_insert_with(|| Shadow::new(w, h));
+            elements.extend(images.into_iter().map(WindowElement::Memory));
             elements.extend(
-                shadow
-                    .elements(renderer, outer)
+                lines
                     .into_iter()
-                    .map(WindowElement::TitleBar),
+                    .map(|rect| WindowElement::Mark(solid(rect, color))),
+            );
+            elements.extend(
+                self.shadows
+                    .elements(renderer, outer, screen)
+                    .into_iter()
+                    .map(WindowElement::Picture),
             );
         }
+        self.title_bars.retain(|id, _| shown.contains(id));
         elements.extend(self.layer_elements(renderer, &[Layer::Bottom, Layer::Background]));
         elements
     }
@@ -1447,23 +1456,51 @@ impl<D: FrontendHost> Frontend<D> {
     }
 
     /// クライアントが、装飾のオブジェクトを作った・モードを求めた(client_side でも)・求めを取り消したときに呼ぶ。
-    /// いつも、サーバーの側(Seinas)で描くと答える(xdg-decoration の決まりで、コンポジタはクライアントの希望と
-    /// 違うモードを選んでよい)。
+    /// クライアントの希望によらず、サーバーの側(Seinas)で描くと答える(xdg-decoration の決まりで、コンポジタは
+    /// クライアントの希望と違うモードを選んでよい)。ただし、Seinas が飾りを描くウィンドウが、そのクライアントで
+    /// [`counts::MAX_DECORATED_WINDOWS_PER_CLIENT`] 個あれば、クライアントの側で描く(client_side)と答える。
     ///
     /// 答えは次の configure で伝え、Seinas が描き始めるのは、クライアントがそれに応じた commit から(`decorated`)。
-    /// 最初の configure をもう送っていれば、すぐ送る。最大化しているウィンドウには、タイトルバーのぶんを引いた
-    /// 大きさを、一緒に伝え直す。
-    pub fn decorate_on_server_side(&self, toplevel: &ToplevelSurface) {
+    /// 最初の configure をもう送っていれば、すぐ送る。最大化しているウィンドウには、飾りに合わせた大きさ(Seinas が
+    /// 描くなら、タイトルバーのぶんを引いたもの)を、一緒に伝え直す。
+    pub fn answer_decoration(&mut self, toplevel: &ToplevelSurface) {
+        let object = toplevel.xdg_toplevel();
+        let decorate = self.decorated_counts.contains(object)
+            || self.decorated_counts.of_client(object) < counts::MAX_DECORATED_WINDOWS_PER_CLIENT;
+        let mode = if decorate {
+            self.decorated_counts.add(object);
+            DecorationMode::ServerSide
+        } else {
+            DecorationMode::ClientSide
+        };
         toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(DecorationMode::ServerSide);
+            state.decoration_mode = Some(mode);
             if state.states.contains(xdg_toplevel::State::Maximized) {
-                let size = content_size_for(self.usable.size, TITLE_BAR_HEIGHT);
+                let size = content_size_for(self.usable.size, bar_height(decorate));
                 state.size = Some((size.w, size.h).into());
             }
         });
         if toplevel.is_initial_configure_sent() {
             toplevel.send_pending_configure();
         }
+    }
+
+    /// 新しいウィンドウ `toplevel` を、クライアントごとの数に足す。強制の上限を越えたら、接続を切って false を返す
+    /// (スタックには加えない)。
+    pub fn count_window(&mut self, toplevel: &ToplevelSurface) -> bool {
+        let object = toplevel.xdg_toplevel();
+        if self.window_counts.add(object) <= counts::MAX_WINDOWS_PER_CLIENT {
+            return true;
+        }
+        if let Some(client) = object.client() {
+            counts::disconnect_over_limit(
+                &self.display_handle,
+                &client,
+                counts::MAX_WINDOWS_PER_CLIENT,
+                "xdg_toplevel",
+            );
+        }
+        false
     }
 
     /// クライアントへframeコールバックを返す(「次の絵を描いてよい」の通知)。
@@ -2267,6 +2304,66 @@ fn shape(toplevel: &ToplevelSurface) -> Option<Shape> {
 /// 大きくなるため)。決め方は `docs/window-placement.md` の「ウィンドウの幾何」。
 pub const MAX_WINDOW_SIZE: i32 = 16384;
 
+/// 矩形 `rect`(x、y、幅、高さ)を色 `color` で塗る要素。
+fn solid([x, y, w, h]: [i32; 4], color: [u8; 3]) -> SolidColorRenderElement {
+    let [r, g, b] = color.map(|c| f32::from(c) / 255.0);
+    SolidColorRenderElement::new(
+        Id::new(),
+        Rectangle::new((x, y).into(), (w, h).into()),
+        0usize,
+        Color32F::from([r, g, b, 1.0]),
+        Kind::Unspecified,
+    )
+}
+
+/// 矩形 `rect` の範囲(溢れないよう i64 で)。
+fn extent(rect: Rect) -> Extent {
+    let (x, y) = (i64::from(rect.loc.x), i64::from(rect.loc.y));
+    [x, y, x + i64::from(rect.size.w), y + i64::from(rect.size.h)]
+}
+
+/// 面の左上が `location`、外枠が `outer` のウィンドウが描く所の全部:外枠、`framed` なら枠と影、面と subsurface
+/// (ウィンドウの幾何の外へ出ているものも)。ポップアップは、別に描くので入れない。
+fn drawn_extent(surface: &WlSurface, outer: Rect, location: Point, framed: bool) -> Extent {
+    let reach = i64::from(if framed { frame::SHADOW_REACH } else { 0 });
+    let [left, top, right, bottom] = extent(outer);
+    let frame = [left - reach, top - reach, right + reach, bottom + reach];
+    let (x, y) = (i64::from(location.x), i64::from(location.y));
+    match surface_tree_bounds(surface) {
+        Some([l, t, r, b]) => hidden::union(frame, [l + x, t + y, r + x, b + y]),
+        None => frame,
+    }
+}
+
+/// コンテンツが不透明なウィンドウの、後ろを隠す矩形。外枠のうち、`rounded` なら、丸く欠く角の行を除いた所。
+fn opaque_extent(outer: Rect, rounded: bool) -> Extent {
+    let cut = i64::from(if rounded { decoration::FRAME_RADIUS } else { 0 });
+    let [left, top, right, bottom] = extent(outer);
+    [left, top + cut, right, bottom - cut]
+}
+
+/// 根元の面が、ウィンドウのコンテンツの全部を、不透明に覆うか。1 つの矩形で覆うときだけ true(そうでなければ、後ろを
+/// 隠さないものとして扱う)。
+fn content_is_opaque(surface: &WlSurface, shape: Shape) -> bool {
+    let (x, y) = (i64::from(shape.offset.x), i64::from(shape.offset.y));
+    let (right, bottom) = (
+        x + i64::from(shape.content.w),
+        y + i64::from(shape.content.h),
+    );
+    with_renderer_surface_state(surface, |state| {
+        state.opaque_regions().is_some_and(|regions| {
+            regions.iter().any(|region| {
+                let (l, t) = (i64::from(region.loc.x), i64::from(region.loc.y));
+                l <= x
+                    && t <= y
+                    && l + i64::from(region.size.w) >= right
+                    && t + i64::from(region.size.h) >= bottom
+            })
+        })
+    })
+    .unwrap_or(false)
+}
+
 /// 面 `surface` と、その subsurface を合わせた外接矩形(面の左上を原点にした、左上と右下の x、y)。描くものが無けれ
 /// ばNone。クライアントが決める subsurface の位置が大きくても溢れないよう、i64 で足す。
 fn surface_tree_bounds(surface: &WlSurface) -> Option<[i64; 4]> {
@@ -2578,6 +2675,9 @@ macro_rules! delegate_frontend {
             }
             fn new_toplevel(&mut self, surface: $crate::smithay::wayland::shell::xdg::ToplevelSurface) {
                 let frontend = $crate::FrontendHost::frontend_mut(self);
+                if !frontend.count_window(&surface) {
+                    return;
+                }
                 frontend.output.enter(surface.wl_surface());
                 // スタックに加えると、このウィンドウが activated なものになる。その状態も、最初の
                 // configureで一緒に伝える。最初の configure は、最初の commit のときに送る(装飾の取り決めは、
@@ -2658,18 +2758,18 @@ macro_rules! delegate_frontend {
 
         impl $crate::smithay::wayland::shell::xdg::decoration::XdgDecorationHandler for $ty {
             fn new_decoration(&mut self, toplevel: $crate::smithay::wayland::shell::xdg::ToplevelSurface) {
-                $crate::FrontendHost::frontend(self).decorate_on_server_side(&toplevel);
+                $crate::FrontendHost::frontend_mut(self).answer_decoration(&toplevel);
             }
             fn request_mode(
                 &mut self,
                 toplevel: $crate::smithay::wayland::shell::xdg::ToplevelSurface,
                 _mode: $crate::smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode,
             ) {
-                // クライアントが自分で描きたいと言っても、タイトルバーはSeinasが描く。
-                $crate::FrontendHost::frontend(self).decorate_on_server_side(&toplevel);
+                // クライアントが自分で描きたいと言っても、上限までは、タイトルバーはSeinasが描く。
+                $crate::FrontendHost::frontend_mut(self).answer_decoration(&toplevel);
             }
             fn unset_mode(&mut self, toplevel: $crate::smithay::wayland::shell::xdg::ToplevelSurface) {
-                $crate::FrontendHost::frontend(self).decorate_on_server_side(&toplevel);
+                $crate::FrontendHost::frontend_mut(self).answer_decoration(&toplevel);
             }
         }
 
@@ -2855,6 +2955,8 @@ macro_rules! delegate_frontend {
                     popups: Default::default(),
                     popup_grab: None,
                     popup_counts: Default::default(),
+                    window_counts: Default::default(),
+                    decorated_counts: Default::default(),
                     layer_focus: None,
                     input_serials: Vec::new(),
                     swallowed_button: None,

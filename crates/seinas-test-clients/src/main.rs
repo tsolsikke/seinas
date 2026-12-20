@@ -26,6 +26,7 @@
 //!   (activate、close など)を送る。シェルの部品のためのソケットへつなぐこと。くわしくは `toplevels.rs`。
 //! - `ime`: 小さな IME(input-method-v2 と virtual-keyboard)。keyboard を grab し、`a`・`i`・`u` を変換中の
 //!   文字にし、ほかのキーをアプリへ戻す。シェルの部品のためのソケットへつなぐこと。くわしくは `ime.rs`。
+//! - `windows`: 標準入力の頼みで、1 つの接続から多くのウィンドウを出す(数の上限を確かめる)。くわしくは `windows.rs`。
 //! - `globals`: コンポジタが見せる global を、`globals: <interface の名前>` の行で届いた順に書き、最後に
 //!   `globals: done` を書いて、exit status 0 で終わる。
 //!
@@ -39,6 +40,7 @@ mod shrink;
 mod text;
 mod toplevels;
 mod window;
+mod windows;
 mod wire;
 
 use std::{
@@ -187,6 +189,7 @@ fn main() -> ExitCode {
         eprintln!("       test-client toplevels [--ext|--ext-only] [--output-after]");
         eprintln!("       test-client ime [--swallow KEY] [--popup WxH] [--popup-text] [--virtual-keyboard-only] [--no-builtin-keymap]");
         eprintln!("       test-client pool-resize SIZE");
+        eprintln!("       test-client windows [--size WxH] [--color RRGGBB] [--alpha AA]");
         eprintln!("       test-client globals");
         return ExitCode::from(2);
     };
@@ -197,6 +200,7 @@ fn main() -> ExitCode {
         "toplevels" => toplevels::run(&args[1..]),
         "ime" => ime::run(&args[1..]),
         "pool-resize" => pool_resize::run(&args[1..]),
+        "windows" => windows::run(&args[1..]),
         "globals" => globals(),
         _ => run(kind),
     };

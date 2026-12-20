@@ -705,6 +705,7 @@ dependencies = [
  "seinas-config",
  "seinas-golden",
  "seinas-icons",
+ "seinas-render",
  "seinas-text",
  "seinas-theme",
  "smithay",

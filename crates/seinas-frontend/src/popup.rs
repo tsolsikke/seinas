@@ -18,8 +18,6 @@
 //!
 //! 決まりの説明は `docs/window-placement.md` の「ポップアップ」と「layer surface と使える範囲」にある。
 
-use std::collections::HashMap;
-
 use smithay::{
     desktop::{
         find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
@@ -28,11 +26,7 @@ use smithay::{
     input::SeatHandler,
     reexports::{
         wayland_protocols::xdg::shell::server::{xdg_popup, xdg_wm_base},
-        wayland_server::{
-            backend::{protocol::ProtocolError, ClientId, ObjectId},
-            protocol::wl_surface::WlSurface,
-            Resource,
-        },
+        wayland_server::{protocol::wl_surface::WlSurface, Resource},
     },
     utils::{IsAlive, Logical, Rectangle, Serial},
     wayland::{
@@ -46,6 +40,7 @@ use smithay::{
 use tracing::{debug, info, warn};
 
 use crate::{
+    counts::disconnect_over_limit,
     decoration::content_location,
     geometry::{Point, PointF, Rect},
     shape, Frontend,
@@ -62,41 +57,6 @@ pub const MAX_SHOWN_POPUPS_PER_CLIENT: usize = 256;
 /// クライアントごとの、消されていない xdg_popup の数の上限(強制の上限)。越えたら接続を切る(popup_done は
 /// オブジェクトを消す命令ではないので、消さないクライアントは、表示の上限だけでは溜め続けられる)。
 pub const MAX_POPUPS_PER_CLIENT: usize = 1024;
-
-/// クライアントごとの、消されていない xdg_popup の数。作ったとき(new_popup)に足し、destroy のとき
-/// (popup_destroyed)に引く。popup_done を送っても引かない。xdg_wm_base が複数あっても、クライアントでまとめる。
-#[derive(Debug, Default)]
-pub struct PopupCounts {
-    per_client: HashMap<ClientId, usize>,
-    owner: HashMap<ObjectId, ClientId>,
-}
-
-impl PopupCounts {
-    /// `popup` を数に足し、そのクライアントの今の数を返す(クライアントが分からなければ 0)。
-    fn add(&mut self, popup: &PopupSurface) -> usize {
-        let Some(client) = popup.xdg_popup().client() else {
-            return 0;
-        };
-        let client = client.id();
-        self.owner.insert(popup.xdg_popup().id(), client.clone());
-        let count = self.per_client.entry(client).or_default();
-        *count += 1;
-        *count
-    }
-
-    /// 消えた `popup` を、数から引く。
-    fn remove(&mut self, popup: &PopupSurface) {
-        let Some(client) = self.owner.remove(&popup.xdg_popup().id()) else {
-            return;
-        };
-        if let Some(count) = self.per_client.get_mut(&client) {
-            *count -= 1;
-            if *count == 0 {
-                self.per_client.remove(&client);
-            }
-        }
-    }
-}
 
 /// grab したポップアップの連なり。`popups` は、下(根元に近いもの)から順。
 #[derive(Debug, Clone)]
@@ -186,24 +146,14 @@ impl<D: SeatHandler + 'static> Frontend<D> {
     /// 越える、親が拒まれたか消えたポップアップ)、クライアントの消されていない xdg_popup が 256 を越えたもの、親の
     /// ポップアップを表示していないもの。1024 を越えたら、接続を切る。
     pub fn new_popup(&mut self, popup: PopupSurface, positioner: PositionerState) {
-        let count = self.popup_counts.add(&popup);
+        let count = self.popup_counts.add(popup.xdg_popup());
         if count > MAX_POPUPS_PER_CLIENT {
             if let Some(client) = popup.xdg_popup().client() {
-                warn!(
-                    "a client was disconnected: it has more than {MAX_POPUPS_PER_CLIENT} xdg_popup objects that are not destroyed"
-                );
-                // wayland-server 0.31.14 には wl_display.no_memory を送る口が無いので、理由を付けて切るだけ
-                // (クライアントには、接続が閉じたとだけ見える)。
-                client.kill(
+                disconnect_over_limit(
                     &self.display_handle,
-                    ProtocolError {
-                        code: 2,
-                        object_id: 1,
-                        object_interface: "wl_display".into(),
-                        message: format!(
-                            "more than {MAX_POPUPS_PER_CLIENT} xdg_popup objects that are not destroyed"
-                        ),
-                    },
+                    &client,
+                    MAX_POPUPS_PER_CLIENT,
+                    "xdg_popup",
                 );
             }
             return;
@@ -241,7 +191,7 @@ impl<D: SeatHandler + 'static> Frontend<D> {
 
     /// ポップアップ `popup` が消えた(xdg_popup の destroy か、クライアントが去った)。数から引き、連なりから外す。
     pub fn popup_destroyed(&mut self, popup: &PopupSurface) {
-        self.popup_counts.remove(popup);
+        self.popup_counts.remove(popup.xdg_popup());
         self.forget_dead_popups();
     }
 

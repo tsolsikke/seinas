@@ -9,6 +9,8 @@
 //!
 //! 決まりの説明は `docs/ui-spec.md` の「ウィンドウの枠・角・影」にある。
 
+use std::collections::HashMap;
+
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -28,7 +30,8 @@ use tracing::warn;
 
 use crate::{
     decoration::{BORDER_WIDTH, CORNER_RADIUS, FRAME_RADIUS},
-    geometry::Rect,
+    geometry::{Rect, Size},
+    picture::{Picture, PictureElement},
 };
 
 /// 影のずれ・ぼけの幅・濃さ(`seinas-theme` の `frame`)。
@@ -38,6 +41,8 @@ const SHADOW_OPACITY: f32 = seinas_theme::frame::SHADOW_OPACITY;
 /// 影の 4 つの矩形の太さ:矩形の縁から、内へ [`SHADOW_BLUR`] の半分、外へ [`SHADOW_BLUR`]。
 const SHADOW_INSIDE: i32 = SHADOW_BLUR / 2;
 const SHADOW_BAND: i32 = SHADOW_INSIDE + SHADOW_BLUR;
+/// 外枠の縁から、影が届きうるいちばん遠い所までの幅(どの向きでも、これを越えない)。
+pub const SHADOW_REACH: i32 = BORDER_WIDTH + SHADOW_BLUR + SHADOW_OFFSET_Y;
 
 /// 1 ピクセルを分けて数える数(縦と横に、それぞれこの数)。
 const SAMPLES: i32 = 4;
@@ -161,20 +166,22 @@ fn shadow_falloff(d: f32) -> f32 {
     1.0 - t * t * (3.0 - 2.0 * t)
 }
 
-/// 1 つのウィンドウの影の、上下左右の 4 つの矩形の絵と、作ったときの大きさ。
-pub struct Shadow {
-    size: (i32, i32),
-    bands: [MemoryRenderBuffer; 4],
+/// 大きさの決まった影の、上下左右の 4 つの矩形の絵。
+struct Shadow {
+    /// 上と下の絵の幅。
+    width: i32,
+    bands: [Option<Picture>; 4],
 }
 
 impl Shadow {
     /// 大きさ `w` × `h`(枠の外側の矩形)の影を作る。
-    pub fn new(w: i32, h: i32) -> Self {
+    fn new(renderer: &mut PixmanRenderer, w: i32, h: i32) -> Self {
         let band = SHADOW_BAND;
         // 矩形の中の点の濃さ。(fx, fy) は、影の矩形の縁からの外向きの距離(横と縦)。
         let alpha = |fx: f32, fy: f32| SHADOW_OPACITY * shadow_falloff(fx) * shadow_falloff(fy);
-        let image = |iw: i32, ih: i32, at: &dyn Fn(i32, i32) -> (f32, f32)| {
-            let mut pixels = vec![0u8; iw.max(1) as usize * ih.max(1) as usize * 4];
+        let mut image = |iw: i32, ih: i32, at: &dyn Fn(i32, i32) -> (f32, f32)| {
+            let (iw, ih) = (iw.max(1), ih.max(1));
+            let mut pixels = vec![0u8; iw as usize * ih as usize * 4];
             for y in 0..ih {
                 for x in 0..iw {
                     let (fx, fy) = at(x, y);
@@ -183,14 +190,7 @@ impl Shadow {
                     pixels[i + 3] = a;
                 }
             }
-            MemoryRenderBuffer::from_slice(
-                &pixels,
-                Fourcc::Argb8888,
-                (iw.max(1), ih.max(1)),
-                1,
-                Transform::Normal,
-                None,
-            )
+            Picture::new(renderer, &pixels, iw, ih)
         };
         // 横の距離:左の縁から外へ(負は内)、右の縁から外へ、の大きいほう。
         let outside_x = |x: i32| {
@@ -202,7 +202,7 @@ impl Shadow {
             (-py).max(py - h as f32)
         };
         let full_w = w + 2 * SHADOW_BLUR;
-        let side_h = (h - 2 * SHADOW_INSIDE).max(0);
+        let side_h = h - 2 * SHADOW_INSIDE;
         // 上と下の矩形は、横の全体(角を含む)。左右の矩形は、その間。
         let top = image(full_w, band, &|x, y| (outside_x(x), outside_y(y)));
         let bottom = image(full_w, band, &|x, y| {
@@ -218,47 +218,83 @@ impl Shadow {
             )
         });
         Shadow {
-            size: (w, h),
+            width: full_w,
             bands: [top, bottom, left, right],
         }
     }
+}
 
-    /// 同じ大きさで作った影か。
-    pub fn matches(&self, w: i32, h: i32) -> bool {
-        self.size == (w, h)
-    }
+/// ウィンドウの影。全部のウィンドウで同じ絵を使い、画面の中に見える所だけを切り出す。
+///
+/// 影の濃さは、角のまわりを除けば、縁からの距離だけで決まる。そのため、画面より大きい影を 1 つ作っておけば、どの
+/// 大きさの影も、その角とまっすぐな所を切り出して作れる。ウィンドウごとに作ると、メモリーがウィンドウの数と大きさに
+/// 比例して増える(クライアントが決められる)。
+#[derive(Default)]
+pub struct Shadows {
+    /// 絵を作ったときの、画面の大きさ。
+    screen: Size,
+    /// 横の左右の角が重ならない、ふつうの幅の影。
+    wide: Option<Shadow>,
+    /// 左右の角が重なる、とても狭い影(枠の外側の幅ごと。[`SHADOW_BAND`] より狭いものだけなので、数は限られる)。
+    narrow: HashMap<i32, Shadow>,
+}
 
-    /// 外枠 `outer` のウィンドウの影を、描画の要素にする。影の矩形は、枠の外側の矩形を、下へ [`seinas_theme::frame::SHADOW_OFFSET_Y`]
-    /// ずらしたもの。
+impl Shadows {
+    /// 外枠 `outer` のウィンドウの影を、描画の要素にする。影の矩形は、枠の外側の矩形を、下へ
+    /// [`seinas_theme::frame::SHADOW_OFFSET_Y`] ずらしたもの。高さは、タイトルバーの分だけあるので、上下の角は重ならない。
     pub fn elements(
-        &self,
+        &mut self,
         renderer: &mut PixmanRenderer,
         outer: Rect,
-    ) -> Vec<MemoryRenderBufferRenderElement<PixmanRenderer>> {
-        let b = BORDER_WIDTH;
-        let (x, y) = (outer.loc.x - b, outer.loc.y - b + SHADOW_OFFSET_Y);
-        let (w, h) = self.size;
-        let places = [
-            (x - SHADOW_BLUR, y - SHADOW_BLUR),
-            (x - SHADOW_BLUR, y + h - SHADOW_INSIDE),
-            (x - SHADOW_BLUR, y + SHADOW_INSIDE),
-            (x + w - SHADOW_INSIDE, y + SHADOW_INSIDE),
-        ];
-        self.bands
-            .iter()
-            .zip(places)
-            .filter_map(|(buffer, (px, py))| {
-                MemoryRenderBufferRenderElement::from_buffer(
-                    renderer,
-                    (f64::from(px), f64::from(py)),
-                    buffer,
-                    None,
-                    None,
-                    None,
-                    Kind::Unspecified,
-                )
-                .map_err(|e| warn!("failed to prepare a window shadow: {e}"))
-                .ok()
+        screen: Size,
+    ) -> Vec<PictureElement> {
+        if self.screen != screen {
+            *self = Shadows {
+                screen,
+                ..Shadows::default()
+            };
+        }
+        let band = SHADOW_BAND;
+        // 枠の外側の矩形の幅と、影の広がりの左上・大きさ。
+        let frame_w = outer.size.w + 2 * BORDER_WIDTH;
+        let x = outer.loc.x - BORDER_WIDTH - SHADOW_BLUR;
+        let y = outer.loc.y - BORDER_WIDTH + SHADOW_OFFSET_Y - SHADOW_BLUR;
+        let w = frame_w + 2 * SHADOW_BLUR;
+        let h = outer.size.h + 2 * BORDER_WIDTH + 2 * SHADOW_BLUR;
+        // 切り出す元の高さ(と、狭くない影の幅)は、まっすぐな所だけで画面を渡れる大きさ。
+        let long = |screen: i32| screen + 4 * band;
+        let narrow = w < 2 * band;
+        let shadow = if narrow {
+            self.narrow
+                .entry(frame_w)
+                .or_insert_with(|| Shadow::new(renderer, frame_w, long(screen.h)))
+        } else {
+            self.wide
+                .get_or_insert_with(|| Shadow::new(renderer, long(screen.w), long(screen.h)))
+        };
+        // まっすぐな所の、画面の中の部分。
+        let (x0, x1) = ((x + band).max(0), (x + w - band).min(screen.w));
+        let (y0, y1) = ((y + band).max(0), (y + h - band).min(screen.h));
+        // (どの絵の、左から何ピクセル目からを、画面のどこへ、どの大きさで)
+        let mut parts = Vec::new();
+        for (image, at) in [(0, y), (1, y + h - band)] {
+            if narrow {
+                parts.push((image, 0, x, at, w, band));
+            } else {
+                parts.push((image, 0, x, at, band, band));
+                parts.push((image, band, x0, at, x1 - x0, band));
+                parts.push((image, shadow.width - band, x + w - band, at, band, band));
+            }
+        }
+        parts.push((2, 0, x, y0, band, y1 - y0));
+        parts.push((3, 0, x + w - band, y0, band, y1 - y0));
+        parts
+            .into_iter()
+            .filter(|&(_, _, px, py, w, h)| {
+                w > 0 && h > 0 && px < screen.w && py < screen.h && px + w > 0 && py + h > 0
+            })
+            .filter_map(|(image, from, px, py, w, h)| {
+                Some(shadow.bands[image].as_ref()?.part((px, py), from, w, h))
             })
             .collect()
     }
@@ -414,5 +450,57 @@ mod tests {
         assert!((shadow_falloff(-(SHADOW_INSIDE as f32)) - 1.0).abs() < 1e-6);
         assert!(shadow_falloff(0.0) > shadow_falloff(4.0));
         assert_eq!(shadow_falloff(SHADOW_BLUR as f32), 0.0);
+    }
+
+    /// 共有の絵から切り出した影が、その大きさで作った影と、画面の上で 1 ピクセルも違わない。
+    #[test]
+    fn a_shadow_cut_from_the_shared_pictures_is_the_same_as_one_made_for_the_window() {
+        let screen = Size::new(320, 240);
+        let mut painter =
+            seinas_render::Painter::new(screen.w, screen.h).expect("create a painter");
+        let mut shadows = Shadows::default();
+        let mut shown = 0;
+        for (x, y, w, h) in [
+            (40, 40, 200, 150),
+            (40, 40, 12, 60),
+            // 左右の角が重なる、狭いウィンドウ。
+            (40, 40, 1, 37),
+            (40, 40, 9, 100),
+            (40, 40, 10, 100),
+            // 画面の外へはみ出す。
+            (-30, 60, 100, 100),
+            (290, 200, 100, 100),
+            (-500, 50, 2000, 60),
+            (50, -900, 60, 3000),
+            (60, -900, 3, 3000),
+        ] {
+            let outer = Rect::new((x, y).into(), (w, h).into());
+            let cut = shadows.elements(painter.renderer(), outer, screen);
+            let (fw, fh) = (w + 2 * BORDER_WIDTH, h + 2 * BORDER_WIDTH);
+            let whole = Shadow::new(painter.renderer(), fw, fh);
+            let (x, y) = (x - BORDER_WIDTH, y - BORDER_WIDTH + SHADOW_OFFSET_Y);
+            let side = fh - 2 * SHADOW_INSIDE;
+            let full = fw + 2 * SHADOW_BLUR;
+            let whole: Vec<PictureElement> = [
+                (x - SHADOW_BLUR, y - SHADOW_BLUR, full, SHADOW_BAND),
+                (x - SHADOW_BLUR, y + fh - SHADOW_INSIDE, full, SHADOW_BAND),
+                (x - SHADOW_BLUR, y + SHADOW_INSIDE, SHADOW_BAND, side),
+                (x + fw - SHADOW_INSIDE, y + SHADOW_INSIDE, SHADOW_BAND, side),
+            ]
+            .into_iter()
+            .zip(&whole.bands)
+            .map(|((x, y, w, h), band)| band.as_ref().expect("the picture").part((x, y), 0, w, h))
+            .collect();
+            let mut pixels = |elements: &[PictureElement]| {
+                let view = painter.paint(elements).expect("paint");
+                let mut bytes = vec![0; view.stride() * view.height()];
+                view.copy_to(&mut bytes, view.stride());
+                bytes
+            };
+            let (empty, a, b) = (pixels(&[]), pixels(&cut), pixels(&whole));
+            assert!(a == b, "the shadow of {outer:?} differs");
+            shown += usize::from(a != empty);
+        }
+        assert_eq!(shown, 10, "every shadow must be visible");
     }
 }
