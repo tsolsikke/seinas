@@ -235,6 +235,7 @@ wl_seatは、ふだんは公開しません(入力の装置を扱わないため
 | `locked MASK` | 固定された修飾キー(Caps Lock、Num Lock)の状態が `MASK` になった。入れ子の構成で、親から届く wl_keyboard の modifiers の mods_locked と同じもの(jp106 では、Caps Lock が 2、Num Lock が 16) |
 | `output WxH` | 出力(画面)の大きさが `W` × `H` になった。入れ子の構成で、親のウィンドウの大きさが変わったときと同じ道(フロントエンドの `resize_output`)を通る。fake screen のときだけ働く(fbdev の装置の大きさは変えない) |
 | `mark TEXT` | 何もせず、処理したときにログへ `test input mark TEXT` を 1 行出す。行は届いた順に扱うので、この行がログに出たときには、それより前の行は済んでいる(テストが「何も起きないこと」を確かめる前に待つため。下の「テストの待ち方の決まり」) |
+| `pictures TEXT` | 何もせず、処理したときにログへ `test input pictures TEXT: N` を 1 行出す。N は、持っているタイトルバーの絵の数(画面に見えないウィンドウの絵は持たない。`window-placement.md` の「見えないウィンドウ」) |
 
 - イベントは、入れ子の構成で親のWaylandから届くものと同じ道(フロントエンドの `pointer_input`、`keyboard_input`、`set_locked_modifiers`、`resize_output`)を通ります。raise、動かす、閉じる、サイズ変更、最大化・最小化、キーボードのフォーカス、クライアントへ渡す、の決まりは、同じものが働きます。
 - 読めない行は、ログに出して捨てます。
