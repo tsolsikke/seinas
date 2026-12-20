@@ -66,6 +66,16 @@ WAYLAND_DISPLAY=/tmp/seinas.sock cargo run --locked -p zeyes-min
 
 ZeikOS の上では、release の `seinas-standalone`(コンポジタ)・`seinas-taskbar`(タスクバー)・`seinas-wallpaper`(壁紙)・`zeyes-min`(目玉のウィンドウ)を、変更を入れずに、そのまま動かします(`docs/release.md` の「seinas-standalone の release」。タスクバーは v0.3.0 から、壁紙と zeyes-min と同梱の壁紙は v0.4.0 から)。
 
+### v0.4.1 からの変更(v0.4.2)
+
+- 直したもの(クライアントの要求だけで、コンポジタが止まるか落ちたもの):
+  - 深く入れ子にしたポップアップ(`xdg_surface.get_popup`)で、コンポジタが長く止まった(20000 段で約 2 分。入力が要らないので、ZeikOS の上でも届いた)。深さは 32 段までにし、越えたものには popup_done を送ります。クライアントごとの、消されていないポップアップは、256 個までを表示し、1024 個を越えたら接続を切ります(`docs/window-placement.md` の「ポップアップの上限」)。
+  - 次の要求は、仕様のとおりプロトコルのエラーで断るようになりました(これまでは受けていた):子のポップアップが残るポップアップの destroy(not_the_topmost_popup)、役割のオブジェクトが生きている xdg_surface への 2 回目の get_popup・get_toplevel(already_constructed)、役割の無い xdg_surface を親にしたポップアップ(invalid_popup_parent)。
+  - text-input の `set_content_type`・`set_text_change_cause` で、範囲外の値を送るとコンポジタが落ちた。知らない値は丸めて受けます(`docs/ime.md`)。IME がつながっているときだけ届く形なので、ZeikOS の今の起動のしかた(`--no-ime-socket`)では届きませんでした。
+- テスト用の入力インターフェース(`--test-input`)に、`mark` の行を足しました(下の「テスト用の入力インターフェース」)。ふだんの起動では使いません。
+- テスト用のクライアント、テストの待ち方、CI と release の道具も直しました(配る実行ファイルには入りません)。
+- ZeikOS の上で新しく使うシステムコールはありません(変更を読んだ上での見立て。strace は取り直していない)。起動のしかたと、置く場所も変わりません。
+
 ### v0.4.0 からの変更(v0.4.1)
 
 - 直したもの(どれも、クライアントの要求 1 つでコンポジタが止まるか落ちたもの。入力が要らないので、ZeikOS の上でも届いた):
@@ -176,9 +186,9 @@ ZeikOS のバグ探しで分かった制限に、4 つのプログラムが当�
 - strace の記録と道具は、リポジトリには入れていません(運用者の手元の `docs/notes/zeikos-v040/`)。
 - 前提:ZeikOS の上で入力(キーボード・ポインター)をコンポジタへ渡すようになったら、上の「当たりうる所」を、その形で確かめ直します。
 
-### ZeikOS の側に要るもの(v0.4.1)
+### ZeikOS の側に要るもの(v0.4.2)
 
-v0.4.0 と同じです(下)。v0.4.1 で変わるのは、`.desktop` とアイコンの `open` に O_NONBLOCK が付くことだけです(上の「v0.4.0 からの変更」)。
+v0.4.1 と同じです。v0.4.0 から変わったのは、`.desktop` とアイコンの `open` に O_NONBLOCK が付くことだけです(上の「v0.4.0 からの変更」)。
 
 v0.3.0(コンポジタとタスクバー)で要ったもの(`ppoll`・`poll`・`clock_gettime(CLOCK_REALTIME)`・`clock_nanosleep(CLOCK_MONOTONIC)`。`docs/zeikos-requirements.md`、`docs/taskbar.md` の「ZeikOS の上で動かすときの前提」)に加えて、壁紙と zeyes-min をつなぐと、次のものが要ります。数は、上の strace(1280x800)で確かめた値です。
 
