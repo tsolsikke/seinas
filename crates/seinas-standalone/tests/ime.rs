@@ -1233,6 +1233,31 @@ fn virtual_keyboards_of_one_generation_work_in_any_order() {
     }
 }
 
+#[test]
+fn a_virtual_keyboard_keymap_whose_size_does_not_fit_the_file_is_ignored() {
+    // 大きさが 0 の keymap と、ファイルより大きい keymap。前は、xkbcommon がマッピングの外を読み、コンポジタが
+    // SIGSEGV・SIGBUS で落ちた(Smithay の局所パッチが、fstat で大きさを確かめて無視する)。
+    let seinas = Compositor::start_with_input("jr");
+    let mut window = open_window(&seinas, "ウィンドウ");
+    let mut ime = connect_ime(&seinas, &[]);
+    ime_lines(
+        &mut ime,
+        &["vk-new a", "vk-keymap a 0", "vk-keymap a +65536"],
+    );
+    // コンポジタは動き続け、ほかのクライアントの sync が返る。
+    window.send_line("sync");
+    window.wait_for_line("window: synced");
+    // 無視した keymap は使われない。virtual-keyboard の keymap は seat ごとに 1 つ(Smithay 0.7.0)なので、
+    // IME が先に送った keymap のまま、キーがウィンドウに届く。
+    ime_lines(&mut ime, &["vk-key a 30 press", "vk-key a 30 release"]);
+    loop {
+        if next_key_line(&window, "a from a") == "window: key 30 pressed" {
+            break;
+        }
+    }
+    assert!(!seinas.log().contains("panicked"), "{}", seinas.log());
+}
+
 /// 前の世代の virtual-keyboard A(要求を送らない)と、同じ接続の次の世代の B を作る。A と B のどちらの要求か
 /// 見分けられない形で、B の最初の要求を待つところまで進める。
 #[track_caller]

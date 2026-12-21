@@ -31,7 +31,8 @@
 //! `preedit-string TEXT`(set_preedit_string だけを送り、commit は送らない)、`commit`(今までに届いた done の数を
 //! serial にした commit だけを送る)、`commit-string TEXT`(commit_string だけを送り、commit は送らない)、
 //! `delete-surrounding BEFORE AFTER`(delete_surrounding_text だけを送り、commit は送らない)、`vk-new NAME`(名前 NAME の virtual-keyboard を
-//! もう 1 つ作る)、`vk-keymap NAME`(grab で届いた keymap を送る)、`vk-key NAME CODE press|release`、`vk-mods NAME DEPRESSED`、
+//! もう 1 つ作る)、`vk-keymap NAME [SIZE]`(grab で届いた keymap を送る。SIZE を付けると、keymap の大きさとして
+//! SIZE を送る。`+N` は、コンテンツの大きさに N を足したもの)、`vk-key NAME CODE press|release`、`vk-mods NAME DEPRESSED`、
 //! `vk-destroy NAME`。
 //!
 //! 標準出力には、次の行を書く。
@@ -447,13 +448,25 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                             &[seat.to_le_bytes(), id.to_le_bytes()].concat(),
                         ))?;
                         named.insert(name.to_owned(), id);
-                    } else if let ["vk-keymap", name] = words[..] {
+                    } else if let ["vk-keymap", name, ref size @ ..] = words[..] {
                         let (Some(&id), Some((format, bytes))) = (named.get(name), &keymap_copy)
                         else {
                             continue;
                         };
+                        // 送る大きさ(ファイルの大きさと合わないものも送れる)。
+                        let size = match size {
+                            [] => bytes.len() as u32,
+                            [size] => match size.strip_prefix('+') {
+                                Some(more) => {
+                                    bytes.len() as u32
+                                        + more.parse::<u32>().map_err(|e| e.to_string())?
+                                }
+                                None => size.parse::<u32>().map_err(|e| e.to_string())?,
+                            },
+                            _ => continue,
+                        };
                         let file = crate::wire::make_pool_from(bytes)?;
-                        let body = [format.to_le_bytes(), (bytes.len() as u32).to_le_bytes()];
+                        let body = [format.to_le_bytes(), size.to_le_bytes()];
                         wire.send_with_fd(&message(id, 0, &body.concat()), file.as_raw_fd())?;
                     } else if let ["vk-key", name, code, what] = words[..] {
                         let (Some(&id), Ok(code)) = (named.get(name), code.parse::<u32>()) else {
