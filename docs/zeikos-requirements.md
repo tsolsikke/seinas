@@ -4,6 +4,7 @@ Seinas の構成(seinas・seinas-standalone・seinas-taskbar・zeyes-min)が Zei
 
 - Seinas の側の値は、2026-10-11 に Linux(WSL2)の上で、musl の静的ビルドを `strace -f` で取ったものです(4 つを同時に動かし、seinas は seinas-standalone を親にして入れ子で動かした)。取り方と、変更ごとの差分の記録は `docs/m3-syscalls.md` にあります。こちらは、その記録から「要るもの」を引いた表です。
 - 2026-10-21 に、下の「2026-10-21 に合わせ直したこと」の節と、表のうち時計・epoll・eventfd・timerfd・ppoll・ソケット・ロックファイル・memfd の封・スレッドの行を、zeikos の 253c8b39(2026-10-20)のソースと ADR に合わせました。ほかの行と「数の要約」は、10/11 のままです。
+- 2026-12-21 に、SCM_RIGHTS で運べる fd の種類(表の sendmsg の行、「まとまりごとの一覧」、「新しい課題の候補」の 12)を、zeikos の 76b36d6d(2026-12-21)の ADR-0065 の 2026-11-04 の Addendum に合わせ、クリップボードと、バージョン 7 より古い wl_keyboard の keymap が運ぶ fd を足しました(v0.4.2 の strace。2026-12-21 のバグハント)。
 - 2026-10-23 に、「fd の種類」の節と、「新しい課題の候補」の 13 を、zeikos の 6cfe9e8a(2026-10-23)の ADR-0091(fd の上限を 32 にした)と、seinas-standalone の `--no-ime-socket` に合わせました。
 - ZeikOS の側は、隣の zeikos のリポジトリの main(9666a4cce94c6e886d3c83b3b46ed99bd3f727fb)のソースを読んで判断しました。ビルドも実行もしていません。根拠は、ファイルと関数(と行)で書きます。断りの無いファイルは `kernel/src/syscall.rs` です。syscall の番号から関数への表は `dispatch()`(771〜1128 行)で、表に無い番号は `-ENOSYS` を返します(1123 行)。
 - 下の「まとまり」の欄は、ZeikOS の側の機能のまとまりの名前です。どの課題に当たるかは、Jira を正とします(下の「まとまりごとの一覧」)。
@@ -68,7 +69,7 @@ Seinas の構成(seinas・seinas-standalone・seinas-taskbar・zeyes-min)が Zei
 | listen(backlog -1) | S N | 有る | `listen_from_ring3` 2043 行 | backlog は見ない | — |
 | accept4(SOCK_CLOEXEC)と、待っている接続が無いときの EAGAIN、ioctl(FIONBIO) | S N | 有る | `accept_from_ring3`、`SYS_IOCTL` の FIONBIO、zeikos の ADR-0087 の Addendum | 待たない印の立った listener の accept は、待っている接続が無ければ EAGAIN を返す。FIONBIO は fd の種類によらず受ける | — |
 | connect | N T Z | 有る | `connect_from_ring3` 2122 行 | — | — |
-| sendto・sendmsg(MSG_DONTWAIT\|MSG_NOSIGNAL)、recvmsg(MSG_DONTWAIT\|MSG_CMSG_CLOEXEC)、SCM_RIGHTS での memfd の受け渡し | S N T Z | 一部 | `sendmsg_from_ring3`・`recvmsg_from_ring3`(2026-10-19・20) | MSG_DONTWAIT・MSG_NOSIGNAL・MSG_CMSG_CLOEXEC を受け、ほかのフラグは断る。待たない形なら、空きや読めるものが無いとき EAGAIN。SCM_RIGHTS は、1 通に 1 つ、memfd だけで、向きごとに 1 つまでしか待たせられない(下の「SCM_RIGHTS を続けて送る場面」) | AF_UNIX ソケットのフラグ・accept4・SCM_RIGHTS |
+| sendto・sendmsg(MSG_DONTWAIT\|MSG_NOSIGNAL)、recvmsg(MSG_DONTWAIT\|MSG_CMSG_CLOEXEC)、SCM_RIGHTS での memfd の受け渡し | S N T Z | 一部 | `sendmsg_from_ring3`・`recvmsg_from_ring3`(2026-10-19・20) | MSG_DONTWAIT・MSG_NOSIGNAL・MSG_CMSG_CLOEXEC を受け、ほかのフラグは断る。待たない形なら、空きや読めるものが無いとき EAGAIN。SCM_RIGHTS は、1 通に 1 つ、memfd とパイプの読み端・書き端だけで(ほかの種類は EBADF。zeikos の ADR-0065 の 2026-11-04 の Addendum)、向きごとに 1 つまでしか待たせられない(下の「SCM_RIGHTS を続けて送る場面」) | AF_UNIX ソケットのフラグ・accept4・SCM_RIGHTS |
 | 相手が切ったとき recvmsg が 0 を返すこと | S N T Z | 有る | `read_from_socket` 2168 行 | — | — |
 | ソケットの数:コンポジタは listen を 3 つ(ふだんのソケットと、シェルの部品のソケットと、IME のソケット)、接続はクライアントの数だけ | S N | 有る | `kernel/src/socket.rs`(`MAX_LISTENERS`=4、`MAX_CONNECTIONS`=8。システム全体で、受け付け待ちも含む) | — | — |
 
@@ -79,7 +80,7 @@ Seinas の構成(seinas・seinas-standalone・seinas-taskbar・zeyes-min)が Zei
 | open(O_RDONLY\|O_LARGEFILE\|O_CLOEXEC。`.desktop` とアイコンは、O_NONBLOCK も付ける)、stat、fstat、read、close | S N T | 有る | `sys_open` 4869 行、`sys_stat` 6164 行、`sys_fstat` 5828 行、`sys_read` 4038 行 | — | — |
 | ロックファイル:open(O_RDWR\|O_CREAT\|O_TRUNC)と flock(LOCK_EX\|LOCK_NB) | S N | 有る | `sys_flock`(`kernel/src/flock.rs`)、`sys_open`、zeikos の ADR-0087 | flock の表はシステム全体で 8 本。O_TRUNC の無い O_RDWR は EROFS のまま | — |
 | faccessat2(AT_FDCWD、xkb の置き場、R_OK\|X_OK、AT_EACCESS) | S N | 無い | 439 番が無い | xkbcommon が、xkb のファイルの置き場を確かめる | 新しい課題の候補 |
-| 一時ファイル:open(`$XDG_RUNTIME_DIR` のディレクトリ、O_RDWR\|O_TMPFILE\|O_CLOEXEC)、write、fcntl(F_DUPFD_CLOEXEC)、close(IME の keyboard の grab と、バージョン 7 より古い wl_keyboard へ、封をしない keymap を渡すとき) | S N | 無い | `sys_open`(O_RDWR は EROFS。2026-10-12 に、HEAD が 809e5de の zeikos のソースで確かめた) | Smithay 0.7.0 は、IME の grab へは、いつもこの形で渡す。tempfile は、O_TMPFILE が使えなければ、名前を付けて作って unlink する形に切り替える(そのときは O_CREAT\|O_EXCL と unlink が要る) | 新しい課題の候補 |
+| 一時ファイル:open(`$XDG_RUNTIME_DIR` のディレクトリ、O_RDWR\|O_TMPFILE\|O_CLOEXEC)、write、fcntl(F_DUPFD_CLOEXEC)、close(IME の keyboard の grab と、バージョン 7 より古い wl_keyboard へ、封をしない keymap を渡すとき) | S N | 無い | `sys_open`(O_RDWR は EROFS。2026-10-12 に、HEAD が 809e5de の zeikos のソースで確かめた) | Smithay 0.7.0 は、IME の grab へは、いつもこの形で渡す。tempfile は、O_TMPFILE が使えなければ、名前を付けて作って unlink する形に切り替える(そのときは O_CREAT\|O_EXCL と unlink が要る)。作れても、普通のファイルの fd なので、ZeikOS の SCM_RIGHTS では運べない(EBADF。運べるのは memfd とパイプの端)。バージョン 7 より古い wl_keyboard へ渡す形は、v0.4.2 の strace(2026-12-21。`--test-input` でキーボードを持つ構成)で、open(`$XDG_RUNTIME_DIR`、O_RDWR\|O_TMPFILE)として出た | 新しい課題の候補 |
 | クライアントから受け取った keymap の fd の mmap(PROT_READ、MAP_PRIVATE。IME の virtual-keyboard) | S N | 一部 | `mmap_from_ring3` と `shm_of`(memfd のほかは EBADF。MAP_PRIVATE と MAP_SHARED を分けない。2026-10-12 に、HEAD が 809e5de のソースで確かめた) | IME が memfd で渡せば通る(読むだけなので、分けなくても困らない)。Smithay が grab で渡した一時ファイルを、IME がそのまま戻すと EBADF | ファイルの mmap(新しい課題の候補) |
 | 4 MiB を越えるファイルを読む(ext2 の 2 段目の間接ブロック) | S N T | 有る | `common/src/ext2.rs` の `Ext2::file_block`(二重間接は 2026-10-19 から読む。三重間接が要るのは、4 KiB のブロックで約 4 GiB を越えるファイルから)。実行ファイルは 16 MiB まで(`kernel/src/syscall.rs` の `MAX_EXECUTABLE_SIZE`)。ZeikOS の CC の調べを、2026-11-30 に zeikos の 7eb04c3c のソースで確かめた | 同梱のフォント(4,667,380・4,669,688・5,250,304 バイト)も読める大きさ。フォントは今は置かない(置くかは別に決める) | — |
 | getdents64 と open(O_DIRECTORY)(フォントの置き場を調べるとき。設定でフォントを指定したときだけ) | S N T | 有る | `sys_getdents64` 5002 行 | — | — |
@@ -160,6 +161,7 @@ ZeikOS の側に、epoll・eventfd・timerfd、待たない形のソケット、
   - コンポジタが keymap の fd を送るとき(キーボードのある構成)も、同じ `write_to_buffers` を通るので、同じ形で `F_DUPFD_CLOEXEC` を呼ぶ見込みです(コードを読んだだけで、測っていない)。
 - SCM_RIGHTS を続けて送る場面:ZeikOS は、向きごとに 1 つまでしか fd を待たせられません。
   - 上の記録(キーボードの無い構成。クライアントはタスクバー 1 つ)では、タスクバーからコンポジタへ、pool の memfd を 1 つ、1 回だけ送りました。コンポジタからクライアントへは、fd を送りません(fd を付けない送信は `sendto(MSG_DONTWAIT|MSG_NOSIGNAL)`)。今の C1S4 の構成では、続けて 2 つ送る場面はありません。
+  - クリップボード(コピーと貼り付け):貼り付ける側のクライアントが作ったパイプの書き端を、コンポジタが `wl_data_offer.receive` で受け取り、`wl_data_source.send` でコピー元のクライアントへ送り直します(Smithay の `selection/offer.rs` の `Receive` を読んで分かったこと。2026-12-21 の v0.4.2 の strace の場面では、貼り付けが届かず、この受け渡しは出なかった)。ZeikOS は、2026-11-04 からパイプの端を運べるので(zeikos の ADR-0065 の Addendum)、この形は通る見込みです(ZeikOS の上でも、strace でも確かめていない)。
   - 続けて送りうる場面(コードを読んで分かったもの。どれも今の ZeikOS の構成では起きない):キーボードを持つ構成(`--test-input`)で、コンポジタが wl_keyboard を作るたびに keymap の fd を送るとき(1 つのクライアントが wl_keyboard を続けて 2 つ作ると、同じ向きに 2 つ)。IME の virtual-keyboard のキーで、Smithay がフォーカスのあるクライアントへ keymap を送り直すとき。クライアントが pool を続けて 2 つ作るとき(今のタスクバー・壁紙・zeyes-min は、それぞれ 1 つ)。
 
 ## 置くファイル
@@ -203,7 +205,7 @@ ZeikOS の側に、epoll・eventfd・timerfd、待たない形のソケット、
 | まとまり | 当てはまる「無い」「一部」 |
 | --- | --- |
 | epoll・eventfd・timerfd・ppoll | ppoll(と poll の POLLIN\|POLLERR)。epoll(入れ子と EPOLLONESHOT を含む)・eventfd2・timerfd は、2026-10-21 の時点で入った |
-| AF_UNIX ソケットのフラグ・accept4・SCM_RIGHTS | SCM_RIGHTS の制限(1 通に 1 つ、memfd だけ、向きごとに 1 つ)。SOCK_CLOEXEC・SOCK_NONBLOCK、accept4 と EAGAIN、FIONBIO、MSG_DONTWAIT・MSG_NOSIGNAL・MSG_CMSG_CLOEXEC は、2026-10-21 の時点で入った |
+| AF_UNIX ソケットのフラグ・accept4・SCM_RIGHTS | SCM_RIGHTS の制限(1 通に 1 つ、向きごとに 1 つ。運べるのは memfd とパイプの端で、パイプの端は 2026-11-04 に入った)。SOCK_CLOEXEC・SOCK_NONBLOCK、accept4 と EAGAIN、FIONBIO、MSG_DONTWAIT・MSG_NOSIGNAL・MSG_CMSG_CLOEXEC は、2026-10-21 の時点で入った |
 | futex の WAKE | futex の WAKE(いまは 0 を返すだけ。スレッドを使うまでは足りる) |
 | flock とパスへの bind | 2026-10-21 の時点で入った(flock、ロックファイルの O_RDWR\|O_CREAT\|O_TRUNC。bind は inode を作らない形で、wayland-server の形が通る。zeikos の ADR-0087) |
 | getrandom のフラグ 0 | getrandom のフラグ 0(読んだ限りでは、もう動く形。確かめて閉じられるかを ZeikOS の側で見てもらう) |
@@ -222,7 +224,7 @@ ZeikOS の側に、epoll・eventfd・timerfd、待たない形のソケット、
 9. faccessat2(xkbcommon)。
 10. 入力の装置(マウスと、Linux の /dev/input/event* の形)。Seinas の側の決まりと、要るもの(ioctl、LED を書く口、終わったときのクリーンアップ)の一覧は、`docs/input.md` にある(2026-12-20)。
 11. pread64(入れ子の構成だけ。低い)。
-12. IME の道:`$XDG_RUNTIME_DIR` の O_TMPFILE の一時ファイル(Smithay が IME の grab へ keymap を渡す形)と、クライアントから受け取った memfd でない fd の mmap。プロセスは IME の 1 本が増える(上の 5)。
+12. keymap の一時ファイル:`$XDG_RUNTIME_DIR` の O_TMPFILE の一時ファイル(Smithay が、IME の grab と、バージョン 7 より古い wl_keyboard へ keymap を渡す形)と、それを SCM_RIGHTS で運ぶこと(普通のファイルの fd は運べない)。IME の道では、クライアントから受け取った memfd でない fd の mmap も。キーボードを持つ構成(Cycle 3)で、バージョン 7 より古い wl_keyboard を bind するクライアントがあると当たる。プロセスは IME の 1 本が増える(上の 5)。
 13. 1 プロセスの fd の数。2026-10-23 の時点で、16 から 32 になった(zeikos の ADR-0091)。コンポジタは、タスクバーが 1 つつながって 17 本(`--no-ime-socket` で 15 本。上の「fd の種類」)。
 
 ## 壁紙
