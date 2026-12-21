@@ -552,14 +552,27 @@ impl Wire {
     /// - `popup-destroy N`:ポップアップ N の xdg_popup だけを消す(xdg_surface と wl_surface は残す)。
     /// - `popup-again N`:ポップアップ N の xdg_surface に、もう一度 get_popup を頼む(親はウィンドウ。コンポジタが
     ///   断るはずの頼み)。
+    /// - `popup-surface-destroy N`:ポップアップ N の wl_surface だけを消す(xdg_popup と xdg_surface は残す)。
+    /// - `popup-reparent N M`:ポップアップ N の wl_surface に 2 つ目の xdg_surface を作り、ポップアップ M を親にして
+    ///   get_popup を頼む(コンポジタが断るはずの頼み)。
     ///
     /// どのポップアップも、大きさは 10x10、anchor rect は親の (2, 2)。出した順に番号を付け、ふつうの `popup` の行と
     /// 同じく、configure・popup_done などを書く。
     pub fn popup_command(&mut self, command: &str) -> Result<bool, String> {
-        let Some((name, number)) = command.split_once(' ') else {
+        let mut words = command.split_whitespace();
+        let Some(name) = words.next() else {
             return Ok(false);
         };
-        let Ok(number) = number.trim().parse::<usize>() else {
+        let Ok(numbers) = words
+            .map(str::parse::<usize>)
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return Ok(false);
+        };
+        if let ("popup-reparent", [number, parent]) = (name, &numbers[..]) {
+            return self.reparent_popup(*number, *parent).map(|()| true);
+        }
+        let [number] = numbers[..] else {
             return Ok(false);
         };
         let spec = crate::window::parse_popup("2 2 10 10")?;
@@ -610,9 +623,75 @@ impl Wire {
                 ))?;
                 self.send(&message(positioner, 0, &[]))?;
             }
+            "popup-surface-destroy" => {
+                let popup = self
+                    .popups
+                    .get_mut(number.wrapping_sub(1))
+                    .ok_or("no such popup")?;
+                // 面が無いので、この後に届く configure には答えない。
+                popup.gone = true;
+                let surface = popup.surface;
+                // wl_surface.destroy
+                self.send(&message(surface, 0, &[]))?;
+            }
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// ポップアップ `number` の wl_surface に 2 つ目の xdg_surface を作り、ポップアップ `parent` を親にして
+    /// get_popup を頼む(`popup-reparent N M`。コンポジタが断るはずの頼み)。
+    fn reparent_popup(&mut self, number: usize, parent: usize) -> Result<(), String> {
+        let (surface, spec) = {
+            let popup = self
+                .popups
+                .get(number.wrapping_sub(1))
+                .ok_or("no such popup")?;
+            (popup.surface, popup.spec)
+        };
+        let parent = self
+            .popups
+            .get(parent.wrapping_sub(1))
+            .ok_or("no such popup")?
+            .xdg_surface;
+        let wm_base = self.wm_base()?;
+        let xdg_surface = self.new_id();
+        // xdg_wm_base.get_xdg_surface(新しい番号、wl_surface)
+        self.send(&message(
+            wm_base,
+            2,
+            &[xdg_surface.to_le_bytes(), surface.to_le_bytes()].concat(),
+        ))?;
+        let positioner = self.positioner(spec, spec.anchor_x, spec.anchor_y)?;
+        let popup = self.new_id();
+        // xdg_surface.get_popup(新しい番号、親の xdg_surface、positioner)
+        self.send(&message(
+            xdg_surface,
+            2,
+            &[
+                popup.to_le_bytes(),
+                parent.to_le_bytes(),
+                positioner.to_le_bytes(),
+            ]
+            .concat(),
+        ))?;
+        self.send(&message(positioner, 0, &[]))
+    }
+
+    /// ウィンドウの wl_surface に 2 つ目の xdg_surface を作り、xdg_toplevel を頼む(`toplevel-again`。コンポジタが
+    /// 断るはずの頼み)。
+    pub fn second_toplevel(&mut self) -> Result<(), String> {
+        let wm_base = self.wm_base()?;
+        let xdg_surface = self.new_id();
+        // xdg_wm_base.get_xdg_surface(新しい番号、wl_surface)
+        self.send(&message(
+            wm_base,
+            2,
+            &[xdg_surface.to_le_bytes(), SURFACE.to_le_bytes()].concat(),
+        ))?;
+        let toplevel = self.new_id();
+        // xdg_surface.get_toplevel(新しい番号)
+        self.send(&message(xdg_surface, 1, &toplevel.to_le_bytes()))
     }
 
     /// 互いに親になる 2 つのポップアップを頼む(コンポジタが断るはずの頼み)。1 つ目は、まだ役割の無い 2 つ目を

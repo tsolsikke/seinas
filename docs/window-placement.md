@@ -389,15 +389,16 @@ grab(xdg_popup.grab):
 - 深さを 32 段に保つため、次のものは仕様のとおり protocol error で断ります(Smithay の局所パッチ。`docs/smithay-patches.md`)。
   - 自分自身や子のポップアップを親にしたもの、役割の無い xdg_surface を親にしたもの:xdg_wm_base の invalid_popup_parent。
   - 役割のオブジェクトが生きている xdg_surface への get_popup・get_toplevel:xdg_surface の already_constructed。
-  - 子のポップアップが残る xdg_popup の destroy:xdg_wm_base の not_the_topmost_popup。
-  - これで、つながったポップアップの連なりは、いつも 32 段以下になります。親を辿る処理(根の探し、位置の計算、ポップアップの木の出し入れ・描く順・閉じる順)は、どれも 32 段で頭打ちになり、木の大きさは表示の上限(256)で抑えられます。
+  - xdg_surface が生きている wl_surface への 2 つ目の get_xdg_surface(別の xdg_wm_base からも)と、xdg_surface に基づかない役割(subsurface など)を持つ wl_surface への get_xdg_surface:xdg_wm_base の role。2 つ目の xdg_surface からは、ポップアップを別の連なりの上へ付け直せ、1 つの面に xdg_toplevel を 2 つ作れたため(2026-12-21)。
+  - 子のポップアップが残る xdg_popup の destroy:xdg_wm_base の not_the_topmost_popup。子の wl_surface が先に消えていても、子の xdg_popup が残る間は、子として数えます(2026-12-21)。
+  - これで、生きているポップアップの親が決まるのは、作るとき(上の深さの確かめを通る)と、layer surface の get_popup(根の layer surface につなぐので、浅くなるだけ)の 2 つだけになり、つながったポップアップの連なりは、いつも 32 段以下になります(2026-12-21 に棚卸しした)。親を辿る処理(根の探し、位置の計算、ポップアップの木の出し入れ・描く順・閉じる順)は、どれも 32 段で頭打ちになり、木の大きさは表示の上限(256)で抑えられます。
 - 値の決め方:
   - 深さ 32 段:ふつうのアプリの深さは、入れ子のメニューの段の数です(GTK 3 と Qt は、サブメニュー 1 段ごとにポップアップ 1 つ。メニューバーから数えて、ふつうは 2〜4 段。GTK 4 の PopoverMenu は、サブメニューを同じ popover の中で切り替える)。いちばん深くなりうるのは、ブラウザーのブックマークのフォルダーの入れ子で、Chromium は、ポップアップの親のポップアップの xdg_surface を、次のポップアップの親にする(下の参照先)。32 段は、これらに十分な余裕がある値です。実物のアプリで深さは測っていません。
   - 処理の時間(2026-12-18 に、release のビルドで、コンポジタの CPU 時間を測った):親子の連なりは、32 段で 10 ms 未満、1000 段で 160 ms、4000 段で 2.6 秒(上限の前は、20000 段で約 2 分、ほかのクライアントに答えなかった)。同じ親に並べる形は、256 個で 10 ms 未満、4000 個で 0.63 秒。どちらも数の 2 乗で増えます。
   - 表示の上限 256 個:開いているメニューの連なり(32 段まで)に、ツールチップや候補の一覧を足しても、十分に余る数です。
   - 強制の上限 1024 個:消さないクライアントが溜められる数の上限です。1024 個を溜めたときのコンポジタの増え方は、約 7.5 MB でした(`tests/popup_limits.rs`)。
 - 見直しの条件:深さか数の上限で、ふつうのアプリが困る形(メニューが開かない、接続が切れる)が実測されたら、値を見直します。
-- ほかのコンポジタ(2026-12-18〜19 に、各々の master のソースを読んだ):wlroots・mutter・KWin は、深さと数の上限を持っていません。役割の無い親は 3 つとも断り、wlroots と mutter は、子の残る xdg_popup の destroy も断ります。wlroots は、役割のオブジェクトが残る xdg_surface への 2 回目も断ります(xdg_wm_base の role)。
+- ほかのコンポジタ(2026-12-18〜19 に、各々の master のソースを読んだ):wlroots・mutter・KWin は、深さと数の上限を持っていません。役割の無い親は 3 つとも断り、wlroots と mutter は、子の残る xdg_popup の destroy も断ります。wlroots は、役割のオブジェクトが残る xdg_surface への 2 回目も断ります(xdg_wm_base の role)。xdg_surface が生きている wl_surface への 2 つ目の get_xdg_surface も、wlroots は xdg_wm_base の role で断ります(2026-12-21 に master のソースで確かめた)。
 - 参照先(読んだバージョンとコミットで固定):
   - xdg-shell:wayland-protocols のクレート 0.32.13 に入っている `protocols/stable/xdg-shell/xdg-shell.xml`。xdg_wm_base.error の not_the_topmost_popup(45 行)と invalid_popup_parent(47 行)、xdg_positioner の constraint_adjustment(239 行)、xdg_surface.error の already_constructed(464 行)、xdg_popup.destroy の「topmost でなければ not_the_topmost_popup」(1285〜1286 行)、xdg_popup の popup_done(1358 行)。
   - Chromium:`ui/ozone/platform/wayland/host/xdg_popup.cc`(chromium/chromium の main の c755178167afd15bb2739b6b6b342d141844aa07。2026-12-19 に読んだ。このファイルの最後の変更は 8e7c39e97e37ead4ca0bdd3a18801f665d602f61)。`XdgPopup::Initialize`(130 行〜)は、親のウィンドウの xdg_surface を親にして get_popup し、`XdgPopup::OnPopupDone`(359 行〜)は、ウィンドウを隠して、閉じる要求を処理する(接続を切らずに閉じる道)。

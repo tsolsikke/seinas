@@ -6,11 +6,14 @@
 //! - クライアントごとの、消されていない xdg_popup が 256 を越えたら、新しいポップアップは表示せず popup_done。
 //!   1024 を越えたら、接続を切る(クライアントには、接続が閉じたとだけ見える)。数は destroy で戻る。
 //! - 役割のオブジェクトが生きている xdg_surface への get_popup は xdg_surface の already_constructed、子のポップアップ
-//!   が残る xdg_popup の destroy は xdg_wm_base の not_the_topmost_popup。
+//!   が残る xdg_popup の destroy は xdg_wm_base の not_the_topmost_popup(子の wl_surface が先に消えていても)。
+//! - xdg_surface が生きている wl_surface への 2 つ目の get_xdg_surface は、xdg_wm_base の role(2 つ目の xdg_surface
+//!   から、ポップアップを別の連なりの上へ付け直したり、xdg_toplevel をもう 1 つ作ったりできないように)。
 //! - どの場合も、コンポジタは止まらず、ほかのクライアントに答える。
 //!
 //! テスト用のクライアント(`test-client window`・`layer`)は、標準入力の `popup-chain N`・`popup-fan N`・
-//! `popup-destroy N`・`popup-again N` の行で、ポップアップを作る(`crates/seinas-test-clients/src/wire.rs`)。
+//! `popup-destroy N`・`popup-again N`・`popup-surface-destroy N`・`popup-reparent N M` の行で、ポップアップを作る
+//! (`crates/seinas-test-clients/src/wire.rs`)。`toplevel-again` の行は、ウィンドウの面に 2 つ目の xdg_toplevel を頼む。
 
 mod common;
 
@@ -247,6 +250,65 @@ fn destroying_a_popup_before_its_child_is_refused_with_not_the_topmost_popup() {
     assert!(lines
         .iter()
         .all(|line| !line.starts_with("window: protocol error")));
+}
+
+#[test]
+fn destroying_a_popup_whose_child_lost_its_surface_is_refused_with_not_the_topmost_popup() {
+    // 子の wl_surface だけを先に消しても、子の xdg_popup が残る間は、親を消せない(12-21 のバグハントの 4)。
+    let seinas = Compositor::start("pl-nosurface");
+    let mut other = window(&seinas, &[]);
+    let mut client = window(&seinas, &["--keep-done-popups"]);
+    client.send_line("popup-chain 2");
+    client.send_line("popup-surface-destroy 2");
+    let lines = lines_until_synced(&mut client);
+    assert!(lines
+        .iter()
+        .all(|line| !line.starts_with("window: protocol error")));
+    client.send_line("popup-destroy 1");
+    let line = disconnected_for(&seinas, &mut client, "not the topmost popup");
+    assert!(
+        line.contains("code: 2,") && line.contains("object_interface: \"xdg_wm_base\""),
+        "{line}"
+    );
+    answers(&mut other);
+}
+
+/// 2 つ目の xdg_surface の要求が、xdg_wm_base の role(0)で断られ、ほかのクライアントは答えること。
+#[track_caller]
+fn refused_with_role(seinas: &Compositor, client: &mut TestClient, other: &mut TestClient) {
+    let line = disconnected_for(seinas, client, "already has an xdg_surface");
+    assert!(
+        line.contains("code: 0,") && line.contains("object_interface: \"xdg_wm_base\""),
+        "{line}"
+    );
+    answers(other);
+}
+
+#[test]
+fn a_second_xdg_surface_for_a_popup_is_refused_with_role() {
+    // 31 段の連なりと、ウィンドウの直下のポップアップ B(子が 1 つ)。B の面の 2 つ目の xdg_surface で、B を連なりの
+    // 上に付け直せると、B の子は 33 段目になる(12-21 のバグハントの 2)。
+    let seinas = Compositor::start("pl-reparent");
+    let mut other = window(&seinas, &[]);
+    let mut client = window(&seinas, &["--keep-done-popups"]);
+    client.send_line("popup-chain 31");
+    client.send_line("popup 2 2 10 10");
+    client.send_line("popup 2 2 10 10 child");
+    let lines = lines_until_synced(&mut client);
+    assert_eq!(shown(&lines, 33), (true, false), "{lines:?}");
+    client.send_line("popup-reparent 32 31");
+    refused_with_role(&seinas, &mut client, &mut other);
+}
+
+#[test]
+fn a_second_xdg_toplevel_for_a_window_is_refused_with_role() {
+    // 1 つの面に xdg_toplevel が 2 つあると、片方を消したときに、もう片方もウィンドウの一覧から消えていた
+    // (12-21 のバグハントの 3)。
+    let seinas = Compositor::start("pl-toplevel2");
+    let mut other = window(&seinas, &[]);
+    let mut client = window(&seinas, &[]);
+    client.send_line("toplevel-again");
+    refused_with_role(&seinas, &mut client, &mut other);
 }
 
 /// 12-13 のバグハントの 20000 段は、すぐに断られ(1025 個目で切られる)、ほかのクライアントは待たされない。

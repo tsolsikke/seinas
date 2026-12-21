@@ -62,7 +62,9 @@
 //! 断るはずの頼み)。`popup-cycle` の行は、互いに親になる 2 つのポップアップを頼む(これも断られるはずの頼み)。色の既定は 8000ff(紫)。`popup-move N X Y TOKEN` の行は、
 //! ポップアップ N の anchor rect を (X, Y) へ変える(xdg_popup.reposition)。`popup-close N` の行は、ポップアップ N を
 //! 消す。ポップアップは、出した順に 1 から番号を付ける。`popup-chain N`・`popup-fan N`・`popup-destroy N`・
-//! `popup-again N` の行は、ポップアップの深さと数の上限を確かめるためのもの(`Wire::popup_command`)。
+//! `popup-again N`・`popup-surface-destroy N`・`popup-reparent N M` の行は、ポップアップの深さと数の上限を確かめる
+//! ためのもの(`Wire::popup_command`)。`toplevel-again` の行は、ウィンドウの wl_surface に 2 つ目の xdg_surface を
+//! 作り、xdg_toplevel を頼む(断られるはずの頼み)。
 //! `--keep-done-popups` を付けると、popup_done を受けてもポップアップを消さない。`decoration server-side`・
 //! `decoration client-side` の行は、装飾のオブジェクトが無ければ作り、そのモードを求める。届いた configure に
 //! 応じたら commit して、`window: decoration committed` を書く。`cursor X Y W H` の行は、text-input の
@@ -474,6 +476,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     }
                     Err(e) => eprintln!("test-client: {e}"),
                 }
+            }
+            if command == "toplevel-again" {
+                wire.second_toplevel()?;
             }
             if let Some(rest) = command.strip_prefix("popup-move ") {
                 let numbers: Vec<i64> = rest
