@@ -37,6 +37,20 @@ gcc、binutils(ld、ar)、meson、ninja は、OS のパッケージのものを�
 C のライブラリ(`libpixman-1.a`、`libxkbcommon.a`)と、それをリンクする seinas、seinas-standalone、seinas-fbdev を、
 artifact の `musl-compare` に上げます(30 日残る)。手元で作ったものとバイトが違うときに、比べるためのものです。
 
+### 手元と CI のバイトの違い(2026-12-22 に調べた)
+
+v0.4.2 から、seinas、seinas-standalone、seinas-fbdev が、手元と CI で別のバイトになっていました(大きさとプログラムヘッダーは同じ)。
+CI の artifact と手元のものを、diffoscope 259 と cmp で比べた結果です。
+
+- 違いは 2 か所だけです。`.comment` の中の gcc の識別の文字列(手元は `GCC: (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0`、CI は `~24.04.1`。1 バイト)と、
+  それも含めて計算される build ID(20 バイト)です。`.text` や `.rodata` などのコードとデータには、違いがありません。
+- この文字列は、gcc が pixman と libxkbcommon の `.o` に書き込むものです。`.a` の中の 64 個の `.o` は、どれも `.comment` の 1 バイトだけが違い、
+  リンクのときに実行ファイルの `.comment` に入ります。C のライブラリをリンクしない seinas-taskbar、seinas-wallpaper、zeyes-min には入らないので、
+  この 3 つは一致します。
+- binutils(手元 2.42-4ubuntu2.12、CI .11)と ninja(手元 1.11.1、CI 1.13.2)の違いは、できたバイトに出ていません。`.a` の中の `.o` の順も同じです。
+- 手元の gcc-13 が 2026-12-13 に `~24.04.1` から `~24.04.2` に上がり、2026-12-20 に C のライブラリを作り直したところから、ずれ始めました。
+  CI の runner のイメージ(20261129.29.1)の gcc は `~24.04.1` のままです。
+
 ## muslのバージョンの混在
 
 今の手順では、muslのバージョンが2つ混ざっています。
