@@ -74,6 +74,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools meson ninja-build bison xkb-data
       - name: Rustを入れる(rust-toolchain.tomlのバージョン)
         run: rustup show active-toolchain || rustup toolchain install
+      # 手元で作ったものとバイトが違うとき、どの道具のバージョンが違うかを比べられるよう、実際に使う道具のバージョンを出しておく。
+      - name: 道具のバージョン
+        run: tools/toolchain-versions.sh
       # 取得したフォントは、キャッシュに入れておく。配布元が止まっていても、キャッシュがあれば先へ進める。
       # キャッシュから戻したファイルも、次の手順がSHA-256を確かめ、合わなければ取り直す。
       - name: フォントのキャッシュ
@@ -97,6 +100,20 @@ jobs:
           tools/elf-report.sh target/x86_64-unknown-linux-musl/release/seinas target/x86_64-unknown-linux-musl/release/seinas-standalone target/x86_64-unknown-linux-musl/release/seinas-fbdev target/x86_64-unknown-linux-musl/release/seinas-taskbar target/x86_64-unknown-linux-musl/release/seinas-wallpaper target/x86_64-unknown-linux-musl/release/zeyes-min
           # 手元で作ったものと同じバイトになるかを比べられるよう、SHA-256を出しておく。
           sha256sum target/x86_64-unknown-linux-musl/release/seinas-fbdev target/x86_64-unknown-linux-musl/release/seinas-standalone target/x86_64-unknown-linux-musl/release/seinas target/x86_64-unknown-linux-musl/release/seinas-taskbar target/x86_64-unknown-linux-musl/release/seinas-wallpaper target/x86_64-unknown-linux-musl/release/zeyes-min
+      # 手元のものとバイトを比べられるよう、C のライブラリと、C のライブラリをリンクする 3 つの実行ファイルを上げておく。
+      # 配布物ではない(比べるためだけのもの)。
+      - name: 比べるためのファイルを上げる
+        uses: actions/upload-artifact@v7
+        with:
+          name: musl-compare
+          path: |
+            target/musl-libs/lib/libpixman-1.a
+            target/musl-libs/lib/libxkbcommon.a
+            target/x86_64-unknown-linux-musl/release/seinas
+            target/x86_64-unknown-linux-musl/release/seinas-standalone
+            target/x86_64-unknown-linux-musl/release/seinas-fbdev
+          if-no-files-found: error
+          retention-days: 30
       - name: 配布物にフォントとライセンスが入っていること
         run: |
           for f in fonts/BIZUDPGothic-Regular.ttf fonts/BIZUDGothic-Regular.ttf fonts/unifont_jp-18.0.01.otf \

@@ -32,6 +32,11 @@ tools/build-musl.sh
 pixmanとlibxkbcommonのバージョンは、Ubuntu 24.04に入っている共有ライブラリ(glibc のビルドが使うもの)と同じにしています。
 ソースのSHA-256が合わなければ、ビルドは止まります。
 
+gcc、binutils(ld、ar)、meson、ninja は、OS のパッケージのものを使い、バージョンを固定していません。
+`tools/toolchain-versions.sh` が、実際に使う道具のバージョンを書き出します。CI はその出力をログの「道具のバージョン」に出し、
+C のライブラリ(`libpixman-1.a`、`libxkbcommon.a`)と、それをリンクする seinas、seinas-standalone、seinas-fbdev を、
+artifact の `musl-compare` に上げます(30 日残る)。手元で作ったものとバイトが違うときに、比べるためのものです。
+
 ## muslのバージョンの混在
 
 今の手順では、muslのバージョンが2つ混ざっています。
